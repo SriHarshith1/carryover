@@ -222,6 +222,7 @@ dependencies = [
  "axum",
  "carryover-adapters",
  "carryover-clean",
+ "carryover-facts",
  "carryover-format",
  "carryover-gate",
  "carryover-mcp",

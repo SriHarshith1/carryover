@@ -22,6 +22,7 @@ carryover-store = { path = "../store" }
 carryover-gate = { path = "../gate" }
 carryover-mcp = { path = "../mcp" }
 carryover-ui = { path = "../ui" }
+carryover-facts = { path = "../facts" }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
@@ -29,6 +30,8 @@ chrono = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+carryover-facts = { path = "../facts", features = ["test-support"] }
+carryover-store = { path = "../store" }
 assert_cmd = { workspace = true }
 predicates = { workspace = true }
 tempfile = { workspace = true }

@@ -58,6 +58,18 @@ enum Cmd {
         #[arg(long)]
         no_open: bool,
     },
+    /// Extract facts from pending sessions with a local Ollama model
+    Facts {
+        /// Only this session (a carryover id, e.g. cc:...)
+        #[arg(long)]
+        session: Option<String>,
+        /// Ollama model (overrides [facts] model in config.toml)
+        #[arg(long)]
+        model: Option<String>,
+        /// Print nothing and always exit 0 (used by the Stop hook)
+        #[arg(long)]
+        quiet: bool,
+    },
     /// Print a stored session
     Show {
         id: String,
@@ -107,9 +119,40 @@ fn main() {
         }
         return;
     }
+    if let Cmd::Facts {
+        session,
+        model,
+        quiet,
+    } = &cli.command
+    {
+        std::process::exit(facts_cmd(session.as_deref(), model.as_deref(), *quiet));
+    }
     if let Err(e) = run(cli) {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+fn facts_cmd(session: Option<&str>, model: Option<&str>, quiet: bool) -> i32 {
+    use carryover_cli::facts::{failure, ollama_line, run_facts, summary};
+    let res = run_facts(&Store::home(), session, model);
+    if quiet {
+        return 0;
+    }
+    match res {
+        Ok(r) => {
+            println!("{}", summary(&r));
+            if let Some(kind) = r.ollama {
+                println!("{}", ollama_line(kind));
+                return 2;
+            }
+            0
+        }
+        Err(e) => {
+            let (msg, code) = failure(&e);
+            println!("{msg}");
+            code
+        }
     }
 }
 
@@ -121,7 +164,7 @@ fn run(cli: Cli) -> Result<()> {
     let mut store = Store::open(&Store::home())?;
     let adapter = ClaudeCode::from_env();
     match cli.command {
-        Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Hook { .. } | Cmd::Facts { .. } => unreachable!("handled in main"),
         Cmd::Ui { port, no_open } => {
             drop(store);
             carryover_ui::run_blocking(Store::home(), port, !no_open, "/")?;

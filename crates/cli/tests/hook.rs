@@ -405,3 +405,35 @@ fn backup_keeps_the_settings_file_mode() {
     let mode = std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
+
+#[test]
+fn hook_with_auto_still_exits_fast() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    std::fs::create_dir_all(&e.home).unwrap();
+    std::fs::set_permissions(&e.home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::fs::write(
+        e.home.join("config.toml"),
+        format!(
+            "[facts]\nauto = true\nmodel = \"llama-test:3b\"\nurl = \"http://127.0.0.1:{port}\"\n"
+        ),
+    )
+    .unwrap();
+    let input = json!({"session_id": B, "transcript_path": transcript(&e)});
+    let t = Instant::now();
+    stop(&e, &input.to_string());
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(e.home.join(format!("sessions/cc_{B}.jsonl")).is_file());
+    // The background facts run starts, finds Ollama down, and logs it.
+    let until = Instant::now() + Duration::from_secs(10);
+    while !log(&e).contains("facts_run") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let l = log(&e);
+    assert!(l.contains("facts_run") && l.contains("unreachable"), "{l}");
+}
