@@ -158,7 +158,11 @@ pub fn install(write: bool) -> Result<String> {
         let snippet = json!({"hooks": {"Stop": [stop_group(&command)]}});
         return Ok(serde_json::to_string_pretty(&snippet)?);
     }
-    let path = settings_path();
+    let mut path = settings_path();
+    // Follow a symlink so the link stays a link and the real file is replaced.
+    if let Ok(real) = path.canonicalize() {
+        path = real;
+    }
     let original = match std::fs::read(&path) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -172,7 +176,10 @@ pub fn install(write: bool) -> Result<String> {
     if !shape_ok(&current) {
         bail!("settings.json has an unexpected shape; nothing written");
     }
-    let merged = merge_stop_hook(current, &command);
+    let merged = merge_stop_hook(current.clone(), &command);
+    if original.is_some() && merged == current {
+        return Ok(format!("Stop hook already installed in {}", path.display()));
+    }
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -181,12 +188,17 @@ pub fn install(write: bool) -> Result<String> {
     if let Some(bytes) = &original {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".carryover-backup");
-        std::fs::write(path.with_file_name(name), bytes)?;
+        let backup = path.with_file_name(name);
+        // Keep the first original: never overwrite an existing backup.
+        if !backup.exists() {
+            std::fs::write(backup, bytes)?;
+        }
     }
     let mut body = serde_json::to_vec_pretty(&merged)?;
     body.push(b'\n');
     let tmp = tempfile::NamedTempFile::new_in(dir)?;
     std::fs::write(tmp.path(), &body)?;
+    std::fs::File::open(tmp.path())?.sync_all()?;
     if let Some(Ok(meta)) = original.as_ref().map(|_| std::fs::metadata(&path)) {
         let _ = std::fs::set_permissions(tmp.path(), meta.permissions());
     }

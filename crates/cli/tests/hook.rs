@@ -258,8 +258,14 @@ fn install_write_backs_up_and_merges() {
     let c = stop_cmds(&v);
     assert_eq!(c.len(), 2);
     assert_eq!(c[0], "a.sh");
-    // second run adds nothing
-    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    // second run adds nothing and keeps the first original in the backup
+    cmd(&e, &["hook", "install", "--write"])
+        .assert()
+        .success()
+        .stdout(predicates::str::starts_with(
+            "Stop hook already installed in ",
+        ));
+    assert_eq!(std::fs::read_to_string(&bak).unwrap(), orig);
     let v2: Value = serde_json::from_slice(&std::fs::read(&e.settings).unwrap()).unwrap();
     assert_eq!(v, v2);
 }
@@ -274,4 +280,48 @@ fn install_write_creates_missing_file_without_backup() {
             .with_file_name("settings.json.carryover-backup")
             .exists()
     );
+}
+
+#[test]
+fn install_write_keeps_key_order() {
+    let e = env();
+    std::fs::write(&e.settings, r#"{"zeta":1,"alpha":{"yy":1,"aa":2},"mid":3}"#).unwrap();
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    let text = std::fs::read_to_string(&e.settings).unwrap();
+    let pos = |k: &str| text.find(k).unwrap();
+    assert!(pos("\"zeta\"") < pos("\"alpha\""));
+    assert!(pos("\"alpha\"") < pos("\"mid\""));
+    assert!(pos("\"yy\"") < pos("\"aa\""));
+}
+
+#[test]
+fn install_write_never_overwrites_existing_backup() {
+    let e = env();
+    let bak = e.settings.with_file_name("settings.json.carryover-backup");
+    std::fs::write(&bak, "first original").unwrap();
+    std::fs::write(&e.settings, r#"{"model":"x"}"#).unwrap();
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    assert_eq!(std::fs::read_to_string(&bak).unwrap(), "first original");
+}
+
+#[cfg(unix)]
+#[test]
+fn install_write_follows_symlink() {
+    let e = env();
+    let real_dir = e.settings.parent().unwrap().join("real");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    let real = real_dir.join("settings.json");
+    std::fs::write(&real, r#"{"model":"x"}"#).unwrap();
+    std::os::unix::fs::symlink(&real, &e.settings).unwrap();
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    assert!(
+        std::fs::symlink_metadata(&e.settings)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let v: Value = serde_json::from_slice(&std::fs::read(&real).unwrap()).unwrap();
+    assert_eq!(v["model"], "x");
+    assert_eq!(stop_cmds(&v).len(), 1);
+    assert!(real_dir.join("settings.json.carryover-backup").is_file());
 }
