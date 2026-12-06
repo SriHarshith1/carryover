@@ -1,3 +1,120 @@
 #![forbid(unsafe_code)]
 
-fn main() {}
+use anyhow::{Result, anyhow};
+use carryover_adapters::{ClaudeCode, source_session};
+use carryover_cli::pull::{pull_all, pull_one};
+use carryover_format::{SessionId, main_thread};
+use carryover_store::Store;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "carryover",
+    version,
+    about = "Local store for AI chat sessions"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Copy sessions from Claude Code into the local store
+    Pull {
+        #[arg(long, conflicts_with = "session", required_unless_present = "session")]
+        all: bool,
+        /// Pull one session by its source id
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Full-text search over stored sessions
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Print a stored session
+    Show {
+        id: String,
+        #[arg(long)]
+        all_branches: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn main() {
+    if let Err(e) = run(Cli::parse()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let mut store = Store::open(&Store::home())?;
+    let adapter = ClaudeCode::from_env();
+    match cli.command {
+        Cmd::Pull {
+            all: _,
+            session: Some(id),
+        } => {
+            let path = adapter
+                .root
+                .read_dir()?
+                .flatten()
+                .map(|d| d.path().join(format!("{id}.jsonl")))
+                .find(|p| p.is_file())
+                .ok_or_else(|| anyhow!("no source session {id}"))?;
+            let s = source_session(&path)?.ok_or_else(|| anyhow!("no source session {id}"))?;
+            pull_one(&mut store, &adapter, &s)?;
+            println!("pulled cc:{}", s.source_id);
+        }
+        Cmd::Pull { .. } => {
+            let r = pull_all(&mut store, &adapter)?;
+            println!(
+                "written {}, unchanged {}, partial {}, skipped {}, missing {}",
+                r.written, r.unchanged, r.partial, r.skipped, r.missing
+            );
+        }
+        Cmd::Search { query, limit } => {
+            for h in store.search(&query, limit)? {
+                println!(
+                    "{}  {}  {}",
+                    h.session.as_str(),
+                    one_line(h.title.as_deref().unwrap_or("")),
+                    one_line(&h.snippet)
+                );
+            }
+        }
+        Cmd::Show {
+            id,
+            all_branches,
+            json,
+        } => {
+            let sid: SessionId = serde_json::from_value(serde_json::Value::String(id.clone()))?;
+            let (session, mut turns) = store
+                .session(&sid)?
+                .ok_or_else(|| anyhow!("no session {id}"))?;
+            let shown: Vec<&carryover_format::Turn> = if all_branches {
+                turns.sort_by_key(|t| t.ts);
+                turns.iter().collect()
+            } else {
+                main_thread(&turns, session.leaf.as_deref())
+            };
+            for t in shown {
+                if json {
+                    println!("{}", serde_json::to_string(t)?);
+                } else {
+                    let role = serde_json::to_value(&t.role)?;
+                    println!("[{}] {}", role.as_str().unwrap_or(""), t.text);
+                }
+            }
+        }
+    }
+    Ok(())
+}
