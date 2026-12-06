@@ -34,6 +34,11 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Claude Code hook support
+    Hook {
+        #[command(subcommand)]
+        action: HookCmd,
+    },
     /// Print a stored session
     Show {
         id: String,
@@ -44,8 +49,34 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum HookCmd {
+    /// Run as a Claude Code Stop hook (reads the hook JSON on stdin; always exits 0)
+    Stop,
+    /// Print or write the Stop hook entry for Claude Code settings.json
+    Install {
+        /// Merge into settings.json (a backup is written first)
+        #[arg(long)]
+        write: bool,
+    },
+}
+
 fn main() {
-    if let Err(e) = run(Cli::parse()) {
+    let cli = Cli::parse();
+    if let Cmd::Hook { action } = &cli.command {
+        match action {
+            HookCmd::Stop => carryover_cli::hook::run_stop(),
+            HookCmd::Install { write } => match carryover_cli::hook::install(*write) {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            },
+        }
+        return;
+    }
+    if let Err(e) = run(cli) {
         eprintln!("{e}");
         std::process::exit(1);
     }
@@ -59,6 +90,7 @@ fn run(cli: Cli) -> Result<()> {
     let mut store = Store::open(&Store::home())?;
     let adapter = ClaudeCode::from_env();
     match cli.command {
+        Cmd::Hook { .. } => unreachable!("handled in main"),
         Cmd::Pull {
             all: _,
             session: Some(id),

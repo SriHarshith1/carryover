@@ -1,0 +1,195 @@
+//! Claude Code Stop hook and its installer.
+//!
+//! The hook runs after every Claude Code session, so `run_stop` never panics out,
+//! never prints, and the caller always exits 0.
+
+use anyhow::{Result, anyhow, bail};
+use carryover_adapters::{AdapterError, ClaudeCode, source_session};
+use carryover_store::{Store, StoreError};
+use serde_json::{Value, json};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::log::log_event;
+use crate::pull::pull_one;
+
+const LOCK_WAIT: Duration = Duration::from_millis(1500);
+const MAX_STDIN: u64 = 1 << 20;
+const COMMAND_SUFFIX: &str = "carryover hook stop";
+
+/// The `hooks.Stop` group that runs `command`.
+fn stop_group(command: &str) -> Value {
+    json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
+}
+
+/// Add the carryover Stop hook to `settings`. Keeps every other key and hook.
+/// Adds nothing when a Stop hook command already ends with `carryover hook stop`.
+pub fn merge_stop_hook(mut settings: Value, command: &str) -> Value {
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    let obj = settings.as_object_mut().expect("object");
+    let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
+    if !hooks.is_object() {
+        *hooks = json!({});
+    }
+    let stop = hooks
+        .as_object_mut()
+        .expect("object")
+        .entry("Stop")
+        .or_insert_with(|| json!([]));
+    if !stop.is_array() {
+        *stop = json!([]);
+    }
+    let groups = stop.as_array_mut().expect("array");
+    let present = groups.iter().any(|g| {
+        g["hooks"].as_array().is_some_and(|hs| {
+            hs.iter().any(|h| {
+                h["command"]
+                    .as_str()
+                    .is_some_and(|c| c.ends_with(COMMAND_SUFFIX))
+            })
+        })
+    });
+    if !present {
+        groups.push(stop_group(command));
+    }
+    settings
+}
+
+/// Session id for logs: only a plain id, never free text.
+fn log_id(v: Option<&Value>) -> String {
+    match v.and_then(Value::as_str) {
+        Some(s)
+            if (1..=64).contains(&s.len())
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+        {
+            s.to_string()
+        }
+        _ => "unknown".to_string(),
+    }
+}
+
+fn fail(home: &Path, session: &str, kind: &str) {
+    log_event(home, "hook_error", &[("session", session), ("kind", kind)]);
+}
+
+/// Handle one Stop event. Never fails and never prints.
+pub fn run_stop() {
+    let _ = std::panic::catch_unwind(|| {
+        let home = Store::home();
+        let mut raw = Vec::new();
+        let read = std::io::stdin().take(MAX_STDIN).read_to_end(&mut raw);
+        let input: Option<Value> = read.ok().and_then(|_| serde_json::from_slice(&raw).ok());
+        let Some(input) = input else {
+            return fail(&home, "unknown", "bad_stdin");
+        };
+        let id = log_id(input.get("session_id"));
+        let Some(tp) = input.get("transcript_path").and_then(Value::as_str) else {
+            return fail(&home, &id, "bad_stdin");
+        };
+        if let Err(kind) = stop_inner(&home, Path::new(tp)) {
+            fail(&home, &id, kind);
+        }
+    });
+}
+
+fn stop_inner(home: &Path, transcript: &Path) -> std::result::Result<(), &'static str> {
+    let adapter = ClaudeCode::from_env();
+    let root = adapter.root.canonicalize().map_err(|_| "read")?;
+    let path = transcript.canonicalize().map_err(|_| "read")?;
+    if !path.starts_with(&root) {
+        return Err("outside_root");
+    }
+    let s = match source_session(&path) {
+        Ok(Some(s)) => s,
+        Ok(None) => return Err("unsafe_name"),
+        Err(_) => return Err("read"),
+    };
+    let mut store = Store::open(home)
+        .map_err(|_| "store")?
+        .with_lock_timeout(LOCK_WAIT);
+    pull_one(&mut store, &adapter, &s).map(|_| ()).map_err(|e| {
+        if let Some(se) = e.downcast_ref::<StoreError>() {
+            if matches!(se, StoreError::LockTimeout) {
+                "lock_timeout"
+            } else {
+                "store"
+            }
+        } else if e.downcast_ref::<AdapterError>().is_some() {
+            "read"
+        } else {
+            "other"
+        }
+    })
+}
+
+fn settings_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("CARRYOVER_CLAUDE_SETTINGS") {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join(".claude").join("settings.json")
+}
+
+fn hook_command() -> Result<String> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    Ok(format!("{} hook stop", exe.display()))
+}
+
+fn shape_ok(v: &Value) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    match o.get("hooks") {
+        None => true,
+        Some(h) => match h.as_object() {
+            None => false,
+            Some(h) => h.get("Stop").is_none_or(Value::is_array),
+        },
+    }
+}
+
+/// `carryover hook install [--write]`. Returns the text to print.
+pub fn install(write: bool) -> Result<String> {
+    let command = hook_command()?;
+    if !write {
+        let snippet = json!({"hooks": {"Stop": [stop_group(&command)]}});
+        return Ok(serde_json::to_string_pretty(&snippet)?);
+    }
+    let path = settings_path();
+    let original = match std::fs::read(&path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let current: Value = match &original {
+        Some(b) => serde_json::from_slice(b)
+            .map_err(|_| anyhow!("settings.json is not valid JSON; nothing written"))?,
+        None => json!({}),
+    };
+    if !shape_ok(&current) {
+        bail!("settings.json has an unexpected shape; nothing written");
+    }
+    let merged = merge_stop_hook(current, &command);
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    if let Some(bytes) = &original {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".carryover-backup");
+        std::fs::write(path.with_file_name(name), bytes)?;
+    }
+    let mut body = serde_json::to_vec_pretty(&merged)?;
+    body.push(b'\n');
+    let tmp = tempfile::NamedTempFile::new_in(dir)?;
+    std::fs::write(tmp.path(), &body)?;
+    if let Some(Ok(meta)) = original.as_ref().map(|_| std::fs::metadata(&path)) {
+        let _ = std::fs::set_permissions(tmp.path(), meta.permissions());
+    }
+    tmp.persist(&path).map_err(|e| e.error)?;
+    Ok(format!("installed Stop hook in {}", path.display()))
+}

@@ -1,0 +1,277 @@
+use assert_cmd::Command;
+use carryover_cli::hook::merge_stop_hook;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const B: &str = "11111111-1111-1111-1111-111111111111";
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), t).unwrap();
+        }
+    }
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    root: PathBuf,
+    settings: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("claude");
+    let settings = tmp.path().join("dotclaude").join("settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    copy_dir(
+        Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../adapters/tests/fixtures/claude_code"
+        )),
+        &root,
+    );
+    Env {
+        _tmp: tmp,
+        home,
+        root,
+        settings,
+    }
+}
+
+fn cmd(e: &Env, args: &[&str]) -> Command {
+    let mut c = Command::cargo_bin("carryover").unwrap();
+    c.env("CARRYOVER_HOME", &e.home)
+        .env("CARRYOVER_CLAUDE_ROOT", &e.root)
+        .env("CARRYOVER_CLAUDE_SETTINGS", &e.settings)
+        .args(args);
+    c
+}
+
+fn transcript(e: &Env) -> PathBuf {
+    e.root.join("-Users-test-proj").join(format!("{B}.jsonl"))
+}
+
+fn log(e: &Env) -> String {
+    std::fs::read_to_string(e.home.join("logs/carryover.log")).unwrap_or_default()
+}
+
+fn stop(e: &Env, stdin: &str) -> assert_cmd::assert::Assert {
+    cmd(e, &["hook", "stop"])
+        .write_stdin(stdin.to_string())
+        .assert()
+        .success()
+        .stdout("")
+}
+
+#[test]
+fn hook_stop_pulls_the_session() {
+    let e = env();
+    let input = json!({"session_id": B, "transcript_path": transcript(&e), "cwd": "/x"});
+    stop(&e, &input.to_string());
+    assert!(e.home.join(format!("sessions/cc_{B}.jsonl")).is_file());
+    assert!(!log(&e).contains("hook_error"));
+}
+
+#[test]
+fn hook_stop_exits_zero_on_bad_stdin() {
+    let e = env();
+    stop(&e, "not json");
+    let l = log(&e);
+    assert!(l.contains("hook_error") && l.contains("bad_stdin"), "{l}");
+}
+
+#[test]
+fn hook_stop_exits_zero_with_broken_store() {
+    let e = env();
+    std::fs::write(&e.home, "i am a file").unwrap();
+    let input = json!({"session_id": B, "transcript_path": transcript(&e)});
+    stop(&e, &input.to_string());
+    assert!(e.home.is_file());
+}
+
+#[test]
+fn hook_stop_rejects_path_outside_claude_root() {
+    let e = env();
+    let input = json!({"session_id": B, "transcript_path": "/etc/passwd"});
+    stop(&e, &input.to_string());
+    let l = log(&e);
+    assert!(l.contains("outside_root"), "{l}");
+    assert!(
+        !e.home
+            .join("sessions")
+            .join(format!("cc_{B}.jsonl"))
+            .exists()
+    );
+}
+
+#[test]
+fn hook_stop_rejects_dotdot_escape() {
+    let e = env();
+    let p = format!(
+        "{}/-Users-test-proj/{}etc/passwd",
+        e.root.display(),
+        "../".repeat(40)
+    );
+    let input = json!({"session_id": B, "transcript_path": p});
+    stop(&e, &input.to_string());
+    assert!(log(&e).contains("outside_root"));
+}
+
+#[test]
+fn hook_stop_logs_unsafe_name() {
+    let e = env();
+    let p = e.root.join("-Users-test-proj").join("not a uuid.jsonl");
+    let input = json!({"session_id": "x", "transcript_path": p});
+    stop(&e, &input.to_string());
+    assert!(log(&e).contains("unsafe_name"));
+}
+
+#[test]
+fn hook_stop_finishes_within_two_seconds() {
+    let e = env();
+    std::fs::create_dir_all(&e.home).unwrap();
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(e.home.join(".lock"))
+        .unwrap();
+    f.lock().unwrap();
+    let input = json!({"session_id": B, "transcript_path": transcript(&e)});
+    let t = Instant::now();
+    stop(&e, &input.to_string());
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(log(&e).contains("lock_timeout"));
+    drop(f);
+}
+
+fn stop_cmds(v: &Value) -> Vec<String> {
+    v["hooks"]["Stop"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["hooks"].as_array().unwrap().clone())
+        .map(|h| h["command"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn merge_keeps_existing_stop_hooks() {
+    let s = json!({
+        "model": "x",
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "log-activity.sh"}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}]
+        }
+    });
+    let m = merge_stop_hook(s, "/bin/carryover hook stop");
+    assert_eq!(m["model"], "x");
+    assert_eq!(
+        m["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "guard.sh"
+    );
+    let c = stop_cmds(&m);
+    assert_eq!(c, vec!["log-activity.sh", "/bin/carryover hook stop"]);
+    assert_eq!(m["hooks"]["Stop"][1]["hooks"][0]["timeout"], 5);
+    assert_eq!(m["hooks"]["Stop"][1]["hooks"][0]["type"], "command");
+}
+
+#[test]
+fn merge_into_empty_object() {
+    let m = merge_stop_hook(json!({}), "/b/carryover hook stop");
+    assert_eq!(stop_cmds(&m), vec!["/b/carryover hook stop"]);
+}
+
+#[test]
+fn merge_is_idempotent() {
+    let once = merge_stop_hook(json!({"a": 1}), "/b/carryover hook stop");
+    let twice = merge_stop_hook(once.clone(), "/b/carryover hook stop");
+    assert_eq!(once, twice);
+    let moved = merge_stop_hook(once.clone(), "/other/carryover hook stop");
+    assert_eq!(once, moved);
+}
+
+#[test]
+fn install_refuses_invalid_json() {
+    let e = env();
+    std::fs::write(&e.settings, "{ not json").unwrap();
+    cmd(&e, &["hook", "install", "--write"])
+        .assert()
+        .code(1)
+        .stderr("settings.json is not valid JSON; nothing written\n");
+    assert_eq!(std::fs::read_to_string(&e.settings).unwrap(), "{ not json");
+    assert!(
+        !e.settings
+            .with_file_name("settings.json.carryover-backup")
+            .exists()
+    );
+}
+
+#[test]
+fn install_without_write_changes_nothing() {
+    let e = env();
+    let orig = r#"{"model":"x"}"#;
+    std::fs::write(&e.settings, orig).unwrap();
+    let out = cmd(&e, &["hook", "install"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    let c = stop_cmds(&v);
+    assert_eq!(c.len(), 1);
+    assert!(c[0].ends_with("carryover hook stop"), "{c:?}");
+    assert!(v.get("model").is_none());
+    assert_eq!(std::fs::read_to_string(&e.settings).unwrap(), orig);
+    assert!(
+        !e.settings
+            .with_file_name("settings.json.carryover-backup")
+            .exists()
+    );
+}
+
+#[test]
+fn install_write_backs_up_and_merges() {
+    let e = env();
+    let orig =
+        r#"{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"a.sh"}]}]}}"#;
+    std::fs::write(&e.settings, orig).unwrap();
+    cmd(&e, &["hook", "install", "--write"])
+        .assert()
+        .success()
+        .stdout(predicates::str::starts_with("installed Stop hook in "));
+    let bak = e.settings.with_file_name("settings.json.carryover-backup");
+    assert_eq!(std::fs::read_to_string(&bak).unwrap(), orig);
+    let v: Value = serde_json::from_slice(&std::fs::read(&e.settings).unwrap()).unwrap();
+    assert_eq!(v["model"], "x");
+    let c = stop_cmds(&v);
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0], "a.sh");
+    // second run adds nothing
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    let v2: Value = serde_json::from_slice(&std::fs::read(&e.settings).unwrap()).unwrap();
+    assert_eq!(v, v2);
+}
+
+#[test]
+fn install_write_creates_missing_file_without_backup() {
+    let e = env();
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    assert!(e.settings.is_file());
+    assert!(
+        !e.settings
+            .with_file_name("settings.json.carryover-backup")
+            .exists()
+    );
+}
