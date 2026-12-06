@@ -1,0 +1,33 @@
+:root { --bg: #fbfaf7; --fg: #1d1d1b; --muted: #6b6a64; --line: #e4e1d8; --accent: #2f5d50; --warn: #9a3b1f; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --fg: #ecebe6; --muted: #9c9a92; --line: #2e2d2a; --accent: #8cc2b0; --warn: #e48b6c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+header { border-bottom: 1px solid var(--line); padding: 12px 20px; display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+header strong { font-size: 16px; }
+header a { color: var(--muted); text-decoration: none; }
+header a:hover { color: var(--fg); }
+main { max-width: 960px; margin: 0 auto; padding: 20px; }
+a { color: var(--accent); }
+h1 { font-size: 20px; margin: 0 0 12px; }
+h2 { font-size: 16px; margin: 20px 0 8px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.muted, .meta { color: var(--muted); font-size: 13px; }
+.badge { display: inline-block; font-size: 12px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.badge.private { color: var(--warn); border-color: var(--warn); }
+.turn { border-left: 3px solid var(--line); padding: 4px 10px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.turn.user { border-color: var(--accent); }
+.turn .who { color: var(--muted); font-size: 12px; display: block; }
+.hit-session { margin: 14px 0; }
+.snippet { color: var(--muted); margin: 2px 0 2px 12px; font-size: 14px; }
+pre.pack { white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--line) 35%, transparent); padding: 12px; border-radius: 6px; font-size: 13px; }
+form.inline { display: inline; }
+input[type=text], input[type=search] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--fg); width: min(100%, 520px); }
+button { font: inherit; padding: 5px 12px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); border-radius: 4px; cursor: pointer; }
+button.secondary { background: transparent; color: var(--accent); }
+button.danger { background: transparent; color: var(--warn); border-color: var(--warn); }
+.notice { padding: 8px 12px; border: 1px solid var(--accent); border-radius: 4px; margin-bottom: 14px; }
+.notice.error { border-color: var(--warn); color: var(--warn); }

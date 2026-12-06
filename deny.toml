@@ -9,10 +9,11 @@ ignore = []
 
 [bans]
 multiple-versions = "warn"
-# Core rule: no network code. Plan 2 opts in per crate with `wrappers`.
+# Core rule: no network code. The local UI (crates/ui, 127.0.0.1 only) gets an
+# HTTP server through axum; nothing else may pull in hyper.
 deny = [
     { crate = "reqwest" },
-    { crate = "hyper" },
+    { crate = "hyper", wrappers = ["axum", "hyper-util"] },
     { crate = "ureq" },
     { crate = "isahc" },
     { crate = "curl" },

@@ -1,0 +1,142 @@
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use common::*;
+
+#[test]
+fn bind_addr_is_loopback() {
+    let a = carryover_ui::bind_addr(0);
+    assert!(a.ip().is_loopback());
+    assert_eq!(a.ip().to_string(), "127.0.0.1");
+}
+
+#[tokio::test]
+async fn wrong_host_is_403() {
+    let u = ui();
+    for host in [
+        "evil.com:7000",
+        "127.0.0.1:7001",
+        "attacker.127.0.0.1.nip.io:7000",
+    ] {
+        let req = Request::get("/sessions")
+            .header("host", host)
+            .header("cookie", format!("carryover_auth={TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            send(u.app(), req).await.status,
+            StatusCode::FORBIDDEN,
+            "{host}"
+        );
+    }
+    let ok = Request::get("/sessions")
+        .header("host", "localhost:7000")
+        .header("cookie", format!("carryover_auth={TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(u.app(), ok).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn no_cookie_is_403() {
+    let u = ui();
+    let req = Request::get("/sessions")
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    let r = send(u.app(), req).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(!r.body.contains("alpha"));
+}
+
+#[tokio::test]
+async fn token_sets_cookie_and_redirects() {
+    let u = ui();
+    let req = Request::get(format!("/export?sessions=cc:aaa&t={TOKEN}"))
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    let r = send(u.app(), req).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let cookie = r.headers["set-cookie"].to_str().unwrap();
+    assert!(cookie.starts_with(&format!("carryover_auth={TOKEN}")));
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+    let loc = r.headers["location"].to_str().unwrap();
+    assert_eq!(loc, "/export?sessions=cc:aaa");
+    let bad = Request::get("/sessions?t=wrong")
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(u.app(), bad).await.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn wrong_cookie_is_403() {
+    let u = ui();
+    let req = Request::get("/sessions")
+        .header("host", HOST)
+        .header("cookie", "carryover_auth=tok12")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(u.app(), req).await.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn post_without_csrf_is_403() {
+    let u = ui();
+    let r = post(&u, "/sessions/cc:aaa/private", "private=1").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = post(&u, "/sessions/cc:aaa/private", "private=1&csrf=bad").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let st = u.store();
+    assert!(!st.list_sessions().unwrap().iter().any(|s| s.private));
+}
+
+#[tokio::test]
+async fn post_cross_origin_is_403() {
+    let u = ui();
+    let mut req = post_req(
+        "/sessions/cc:aaa/private",
+        &format!("private=1&csrf={CSRF}"),
+    );
+    req.headers_mut()
+        .insert("origin", "http://evil.com".parse().unwrap());
+    assert_eq!(send(u.app(), req).await.status, StatusCode::FORBIDDEN);
+    let mut req = post_req(
+        "/sessions/cc:aaa/private",
+        &format!("private=1&csrf={CSRF}"),
+    );
+    req.headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    assert_eq!(send(u.app(), req).await.status, StatusCode::FORBIDDEN);
+    assert!(!u.store().list_sessions().unwrap().iter().any(|s| s.private));
+}
+
+#[tokio::test]
+async fn security_headers_present() {
+    let u = ui();
+    for r in [
+        get(&u, "/sessions").await,
+        send(
+            u.app(),
+            Request::get("/")
+                .header("host", "x")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    ] {
+        assert_eq!(
+            r.headers["content-security-policy"],
+            "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'"
+        );
+        assert_eq!(r.headers["x-frame-options"], "DENY");
+        assert_eq!(r.headers["referrer-policy"], "no-referrer");
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert_eq!(r.headers["x-content-type-options"], "nosniff");
+    }
+}

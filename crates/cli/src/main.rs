@@ -41,6 +41,15 @@ enum Cmd {
     },
     /// MCP server on stdio (tools: request_context, get_approved)
     Mcp,
+    /// Local UI on 127.0.0.1: approve requests, browse sessions, export
+    Ui {
+        /// Port to listen on (0 picks a free one)
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Print a stored session
     Show {
         id: String,
@@ -105,6 +114,10 @@ fn run(cli: Cli) -> Result<()> {
     let adapter = ClaudeCode::from_env();
     match cli.command {
         Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Ui { port, no_open } => {
+            drop(store);
+            carryover_ui::run_blocking(Store::home(), port, !no_open, "/")?;
+        }
         Cmd::Mcp => {
             let gate = carryover_gate::Gate::new(&store, carryover_clean::Redactor::builtin());
             if let Err(e) =

@@ -1,0 +1,25 @@
+[package]
+name = "carryover-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+carryover-clean = { path = "../clean" }
+carryover-format = { path = "../format" }
+carryover-gate = { path = "../gate" }
+carryover-store = { path = "../store" }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "form", "matched-path"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros", "signal"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tempfile.workspace = true
+tower = { version = "0.5.3", features = ["util"] }
