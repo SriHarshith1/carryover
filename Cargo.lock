@@ -188,6 +188,7 @@ dependencies = [
  "chrono",
  "fd-lock",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

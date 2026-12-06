@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod files;
+mod requests;
 
 use carryover_format::{
     FORMAT_VERSION, FormatError, Manifest, Session, SessionId, SessionStatus, SourceInfo, Turn,
@@ -87,7 +88,7 @@ fn with_private(json: &str, private: bool) -> Result<Session, StoreError> {
     Ok(s)
 }
 
-fn stamp(t: DateTime<Utc>) -> String {
+pub(crate) fn stamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 

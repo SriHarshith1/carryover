@@ -1,0 +1,205 @@
+//! Export requests, the audit log and facts. These touch SQLite only, so they
+//! do not take the `.lock` file: SQLite serialises them across processes.
+
+use crate::{Store, StoreError, stamp};
+use carryover_format::{AuditEvent, Fact, FactStatus, Request, RequestStatus, SessionId};
+use chrono::{DateTime, Utc};
+use rusqlite::{OptionalExtension, params};
+
+fn parse<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, StoreError> {
+    Ok(serde_json::from_str(json)?)
+}
+
+impl Store {
+    pub fn insert_request(&self, r: &Request) -> Result<(), StoreError> {
+        self.db.execute(
+            "INSERT INTO requests(id, client, status, created, json) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                r.id,
+                r.client,
+                r.status.as_str(),
+                stamp(r.created),
+                serde_json::to_string(r)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn request(&self, id: &str) -> Result<Option<Request>, StoreError> {
+        let json: Option<String> = self
+            .db
+            .query_row("SELECT json FROM requests WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        json.map(|j| parse(&j)).transpose()
+    }
+
+    /// Newest first. `status: None` lists every status.
+    pub fn requests(
+        &self,
+        status: Option<RequestStatus>,
+        limit: usize,
+    ) -> Result<Vec<Request>, StoreError> {
+        let mut stmt = self.db.prepare(
+            "SELECT json FROM requests WHERE (?1 IS NULL OR status = ?1) \
+             ORDER BY created DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![status.map(|s| s.as_str()), limit as i64], |r| {
+            r.get::<_, String>(0)
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(parse(&r?)?);
+        }
+        Ok(out)
+    }
+
+    pub fn pending_count(&self, client: &str) -> Result<usize, StoreError> {
+        let n: i64 = self.db.query_row(
+            "SELECT COUNT(*) FROM requests WHERE client = ?1 AND status = 'pending'",
+            [client],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    /// Decide a pending request. Returns false (and changes nothing) when it
+    /// is not pending any more, so a request is decided at most once.
+    pub fn decide(
+        &self,
+        id: &str,
+        status: RequestStatus,
+        sessions: &[SessionId],
+        content: Option<&str>,
+        sent_hash: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        let tx = self.db.unchecked_transaction()?;
+        let json: Option<String> = tx
+            .query_row(
+                "SELECT json FROM requests WHERE id = ?1 AND status = 'pending'",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(json) = json else { return Ok(false) };
+        let mut r: Request = parse(&json)?;
+        r.status = status;
+        r.sessions = sessions.to_vec();
+        r.decided = Some(at);
+        r.sent_hash = sent_hash.map(str::to_string);
+        let n = tx.execute(
+            "UPDATE requests SET status = ?1, json = ?2, content = ?3 \
+             WHERE id = ?4 AND status = 'pending'",
+            params![status.as_str(), serde_json::to_string(&r)?, content, id],
+        )?;
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// Set the status. Content is deleted unless the status is `Approved`.
+    pub fn set_status(&self, id: &str, status: RequestStatus) -> Result<(), StoreError> {
+        let tx = self.db.unchecked_transaction()?;
+        let json: Option<String> = tx
+            .query_row("SELECT json FROM requests WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(json) = json else {
+            return Err(StoreError::NotFound(id.to_string()));
+        };
+        let mut r: Request = parse(&json)?;
+        r.status = status;
+        let keep = status == RequestStatus::Approved;
+        tx.execute(
+            "UPDATE requests SET status = ?1, json = ?2, \
+             content = CASE WHEN ?3 THEN content ELSE NULL END WHERE id = ?4",
+            params![status.as_str(), serde_json::to_string(&r)?, keep, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn request_content(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .db
+            .query_row("SELECT content FROM requests WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    pub fn audit(&self, e: &AuditEvent) -> Result<(), StoreError> {
+        self.db.execute(
+            "INSERT INTO audit(ts, request, event, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![stamp(e.ts), e.request, e.event, e.detail],
+        )?;
+        Ok(())
+    }
+
+    /// Newest first.
+    pub fn audit_log(&self, limit: usize) -> Result<Vec<AuditEvent>, StoreError> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT ts, request, event, detail FROM audit ORDER BY seq DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (ts, request, event, detail) = row?;
+            let ts = DateTime::parse_from_rfc3339(&ts)
+                .map_err(|e| StoreError::NotFound(format!("bad audit time: {e}")))?
+                .with_timezone(&Utc);
+            out.push(AuditEvent {
+                ts,
+                request,
+                event,
+                detail,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn insert_fact(&self, f: &Fact) -> Result<(), StoreError> {
+        let status = match f.status {
+            FactStatus::Active => "active",
+            FactStatus::Superseded => "superseded",
+        };
+        self.db.execute(
+            "INSERT OR REPLACE INTO facts(id, session, status, created, json) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                f.id,
+                f.source.session.as_str(),
+                status,
+                stamp(f.created),
+                serde_json::to_string(f)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Active facts from the given sessions, oldest first.
+    pub fn facts_for(&self, ids: &[SessionId]) -> Result<Vec<Fact>, StoreError> {
+        let mut out = Vec::new();
+        let mut stmt = self.db.prepare(
+            "SELECT json FROM facts WHERE session = ?1 AND status = 'active' ORDER BY created",
+        )?;
+        for id in ids {
+            let rows = stmt.query_map([id.as_str()], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                out.push(parse::<Fact>(&r?)?);
+            }
+        }
+        out.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.cmp(&b.id)));
+        Ok(out)
+    }
+}

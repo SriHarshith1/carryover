@@ -91,6 +91,9 @@ fn schema_names_every_type() {
         "SourceRef",
         "FactStatus",
         "Fact",
+        "RequestStatus",
+        "Request",
+        "AuditEvent",
     ] {
         assert!(s.contains(name), "missing {name}");
     }
