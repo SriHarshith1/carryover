@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/format", "crates/adapters", "crates/clean", "crates/store", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+rust-version = "1.89"
+
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde", "clock"] }
+thiserror = "2.0.21"
+sha2 = "0.11.3"
+regex = "1.13.2"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+tempfile = "3.27.0"
+fd-lock = "4.0.4"
+clap = { version = "4.6.10", features = ["derive"] }
+schemars = { version = "1.2.3", features = ["chrono04"] }
+anyhow = "1.0.105"
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+insta = "1.49.0"
