@@ -406,6 +406,6 @@
 ```
 
 - [ ] **Step 2: Run** `cargo test -p carryover-cli --test real_data -- --ignored` on the Mac. Expected: PASS. If a session fails, add a synthetic fixture with the same shape to Task 2's set and fix the adapter or cleaner. Never commit real content.
-- [ ] **Step 3: Write `README.md`:** what it does, install, `pull` / `search` / `show` / `hook install`, the store location, and this acceptable-use text: "For moving your own history between assistants. Do not use exported data to train models. The provider terms forbid it."
+- [ ] **Step 3: Write `README.md`:** what it does, install, `pull` / `search` / `show` / `hook install`, the store location, and this acceptable-use text: "For moving your own history between assistants. Do not use exported data to train models. The provider terms forbid it." Also this line: "Not for protected health information (PHI). Carryover is not HIPAA compliant, and the providers you export to may not sign a BAA."
 - [ ] **Step 4: Manual run.** `cargo install --path crates/cli`, `carryover pull --all`, `carryover hook install --write`, end one Claude Code session, then `carryover show <its id>`. Expected: the session shows with its title, and `~/.claude/settings.json` still has the existing Stop hook.
 - [ ] **Step 5: Commit.** `git commit -m "docs: README, acceptable use, real-data check"`
