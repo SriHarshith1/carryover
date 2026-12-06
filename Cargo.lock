@@ -219,6 +219,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "axum",
  "carryover-adapters",
  "carryover-clean",
  "carryover-format",
@@ -228,9 +229,13 @@ dependencies = [
  "carryover-ui",
  "chrono",
  "clap",
+ "http-body-util",
  "predicates",
  "serde_json",
+ "sha2",
  "tempfile",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

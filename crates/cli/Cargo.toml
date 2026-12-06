@@ -32,3 +32,8 @@ tempfile = { workspace = true }
 assert_cmd = { workspace = true }
 predicates = { workspace = true }
 tempfile = { workspace = true }
+axum = { version = "0.8.9", default-features = false }
+http-body-util = "0.1.5"
+sha2 = { workspace = true }
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
+tower = { version = "0.5.3", features = ["util"] }
