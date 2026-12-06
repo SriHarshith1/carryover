@@ -5,6 +5,7 @@
 mod audit;
 pub mod clipboard;
 mod export;
+pub mod facts;
 pub mod guard;
 pub mod html;
 mod requests;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub csrf: String,
     pub clipboard: Arc<dyn clipboard::Clipboard>,
     pub clears: Arc<clipboard::PendingClears>,
+    pub facts_job: Arc<std::sync::Mutex<facts::FactsJob>>,
 }
 
 impl AppState {
@@ -41,6 +43,7 @@ impl AppState {
             csrf: carryover_gate::random_hex(32)?,
             clipboard: Arc::new(clipboard::Pbcopy),
             clears: Arc::default(),
+            facts_job: Arc::default(),
         })
     }
 
@@ -53,6 +56,7 @@ impl AppState {
             csrf: csrf.into(),
             clipboard: Arc::new(clipboard::FakeClipboard::default()),
             clears: Arc::default(),
+            facts_job: Arc::default(),
         }
     }
 }
@@ -144,7 +148,8 @@ pub fn router(state: AppState) -> Router {
         .route("/export/preview", post(export::preview))
         .route("/export/copy", post(export::copy))
         .route("/audit", get(audit::audit))
-        .route("/facts", get(audit::facts))
+        .route("/facts", get(facts::facts_page))
+        .route("/facts/run", post(facts::facts_run))
         .route("/static/style.css", get(style))
         .layer(from_fn_with_state(state.clone(), guard::guard))
         .with_state(state)

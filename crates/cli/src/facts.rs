@@ -54,21 +54,6 @@ pub fn error_kind(e: &anyhow::Error) -> &'static str {
     }
 }
 
-/// The lines `carryover facts` prints for a finished run.
-pub fn summary(r: &RunReport) -> String {
-    let mut s = format!(
-        "facts: {} done, {} added, {} superseded, {} still pending",
-        r.done, r.facts_added, r.superseded, r.kept_pending
-    );
-    if r.skipped_private + r.chunk_errors + r.skipped_turns > 0 {
-        s.push_str(&format!(
-            "\nskipped: {} private, {} bad replies, {} old turns",
-            r.skipped_private, r.chunk_errors, r.skipped_turns
-        ));
-    }
-    s
-}
-
 /// The message and exit code for a failed run.
 pub fn failure(e: &anyhow::Error) -> (String, i32) {
     match e.downcast_ref::<LlmError>() {

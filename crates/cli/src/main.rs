@@ -134,14 +134,14 @@ fn main() {
 }
 
 fn facts_cmd(session: Option<&str>, model: Option<&str>, quiet: bool) -> i32 {
-    use carryover_cli::facts::{failure, ollama_line, run_facts, summary};
+    use carryover_cli::facts::{failure, ollama_line, run_facts};
     let res = run_facts(&Store::home(), session, model);
     if quiet {
         return 0;
     }
     match res {
         Ok(r) => {
-            println!("{}", summary(&r));
+            println!("{}", r.summary());
             if let Some(kind) = r.ollama {
                 println!("{}", ollama_line(kind));
                 return 2;

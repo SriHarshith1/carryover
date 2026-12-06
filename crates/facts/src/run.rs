@@ -21,6 +21,23 @@ pub struct RunReport {
     pub ollama: Option<&'static str>,
 }
 
+impl RunReport {
+    /// The lines `carryover facts` and the UI show for a finished run.
+    pub fn summary(&self) -> String {
+        let mut s = format!(
+            "facts: {} done, {} added, {} superseded, {} still pending",
+            self.done, self.facts_added, self.superseded, self.kept_pending
+        );
+        if self.skipped_private + self.chunk_errors + self.skipped_turns > 0 {
+            s.push_str(&format!(
+                "\nskipped: {} private, {} bad replies, {} old turns",
+                self.skipped_private, self.chunk_errors, self.skipped_turns
+            ));
+        }
+        s
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
     #[error("another facts run is active")]

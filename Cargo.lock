@@ -314,6 +314,7 @@ dependencies = [
  "anyhow",
  "axum",
  "carryover-clean",
+ "carryover-facts",
  "carryover-format",
  "carryover-gate",
  "carryover-store",

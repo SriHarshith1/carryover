@@ -182,7 +182,7 @@ async fn facts_empty_state() {
     let r = get(&u, "/facts").await;
     assert!(
         r.body
-            .contains("No facts yet. Facts come from local Ollama in a later version.")
+            .contains("No facts yet. Run facts with a local Ollama model.")
     );
 }
 
