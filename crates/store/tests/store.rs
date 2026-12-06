@@ -349,3 +349,29 @@ fn equal_hash_with_new_status_updates_row_and_index() {
     let text = std::fs::read_to_string(d.path().join("home/sessions.jsonl")).unwrap();
     assert!(!text.contains("source_missing"), "{text}");
 }
+
+#[test]
+fn deadline_bounds_the_lock_wait() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    let _first = Store::open(&root).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let start = Instant::now();
+    let mut st = Store::open_with_busy(&root, Duration::from_millis(100))
+        .unwrap()
+        .with_deadline(start + Duration::from_millis(300));
+    let r = st.upsert_session(&sess("a", "h", 1, 0), &[]);
+    assert!(matches!(r, Err(StoreError::LockTimeout)));
+    assert!(
+        start.elapsed() < Duration::from_millis(900),
+        "{:?}",
+        start.elapsed()
+    );
+}

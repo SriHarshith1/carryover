@@ -9,12 +9,13 @@ use carryover_store::{Store, StoreError};
 use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::log::log_event;
-use crate::pull::pull_one;
+use crate::pull::{DeadlineExceeded, pull_one_by};
 
-const LOCK_WAIT: Duration = Duration::from_millis(1500);
+/// Whole-run budget. The caller allows 2 s.
+const BUDGET: Duration = Duration::from_millis(1800);
 const MAX_STDIN: u64 = 1 << 20;
 const COMMAND_SUFFIX: &str = "carryover hook stop";
 
@@ -77,6 +78,9 @@ fn fail(home: &Path, session: &str, kind: &str) {
 
 /// Handle one Stop event. Never fails and never prints.
 pub fn run_stop() {
+    let deadline = Instant::now() + BUDGET;
+    // A panic must not print to stderr.
+    std::panic::set_hook(Box::new(|_| {}));
     let _ = std::panic::catch_unwind(|| {
         let home = Store::home();
         let mut raw = Vec::new();
@@ -89,13 +93,17 @@ pub fn run_stop() {
         let Some(tp) = input.get("transcript_path").and_then(Value::as_str) else {
             return fail(&home, &id, "bad_stdin");
         };
-        if let Err(kind) = stop_inner(&home, Path::new(tp)) {
+        if let Err(kind) = stop_inner(&home, Path::new(tp), deadline) {
             fail(&home, &id, kind);
         }
     });
 }
 
-fn stop_inner(home: &Path, transcript: &Path) -> std::result::Result<(), &'static str> {
+fn stop_inner(
+    home: &Path,
+    transcript: &Path,
+    deadline: Instant,
+) -> std::result::Result<(), &'static str> {
     let adapter = ClaudeCode::from_env();
     let root = adapter.root.canonicalize().map_err(|_| "read")?;
     let path = transcript.canonicalize().map_err(|_| "read")?;
@@ -107,22 +115,30 @@ fn stop_inner(home: &Path, transcript: &Path) -> std::result::Result<(), &'stati
         Ok(None) => return Err("unsafe_name"),
         Err(_) => return Err("read"),
     };
-    let mut store = Store::open(home)
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err("deadline");
+    }
+    let mut store = Store::open_with_busy(home, left)
         .map_err(|_| "store")?
-        .with_lock_timeout(LOCK_WAIT);
-    pull_one(&mut store, &adapter, &s).map(|_| ()).map_err(|e| {
-        if let Some(se) = e.downcast_ref::<StoreError>() {
-            if matches!(se, StoreError::LockTimeout) {
-                "lock_timeout"
+        .with_deadline(deadline);
+    pull_one_by(&mut store, &adapter, &s, deadline)
+        .map(|_| ())
+        .map_err(|e| {
+            if e.downcast_ref::<DeadlineExceeded>().is_some() {
+                "deadline"
+            } else if let Some(se) = e.downcast_ref::<StoreError>() {
+                if matches!(se, StoreError::LockTimeout) {
+                    "lock_timeout"
+                } else {
+                    "store"
+                }
+            } else if e.downcast_ref::<AdapterError>().is_some() {
+                "read"
             } else {
-                "store"
+                "other"
             }
-        } else if e.downcast_ref::<AdapterError>().is_some() {
-            "read"
-        } else {
-            "other"
-        }
-    })
+        })
 }
 
 fn settings_path() -> PathBuf {

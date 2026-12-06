@@ -49,6 +49,7 @@ pub struct Store {
     root: PathBuf,
     db: Connection,
     lock_timeout: Option<Duration>,
+    deadline: Option<Instant>,
 }
 
 fn stamp(t: DateTime<Utc>) -> String {
@@ -68,6 +69,11 @@ impl Store {
     }
 
     pub fn open(root: &Path) -> Result<Store, StoreError> {
+        Store::open_with_busy(root, Duration::from_millis(5000))
+    }
+
+    /// Like `open`, with a chosen SQLite busy timeout.
+    pub fn open_with_busy(root: &Path, busy: Duration) -> Result<Store, StoreError> {
         files::ensure_private_dir(root)?;
         let manifest_path = root.join("manifest.json");
         if manifest_path.exists() {
@@ -87,19 +93,27 @@ impl Store {
         }
         fs::create_dir_all(root.join("sessions"))?;
         let db = Connection::open(root.join("index.sqlite"))?;
-        db.busy_timeout(Duration::from_millis(5000))?;
+        db.busy_timeout(busy)?;
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         db.execute_batch(SCHEMA)?;
         Ok(Store {
             root: root.to_path_buf(),
             db,
             lock_timeout: None,
+            deadline: None,
         })
     }
 
     /// Give up waiting for the store lock after `d` (default: wait without limit).
     pub fn with_lock_timeout(mut self, d: Duration) -> Store {
         self.lock_timeout = Some(d);
+        self
+    }
+
+    /// Stop every wait (store lock and SQLite busy timeout) at `deadline`.
+    /// Takes precedence over `with_lock_timeout`.
+    pub fn with_deadline(mut self, deadline: Instant) -> Store {
+        self.deadline = Some(deadline);
         self
     }
 
@@ -112,7 +126,15 @@ impl Store {
             .create(true)
             .truncate(false)
             .open(self.root.join(".lock"))?;
-        let Some(limit) = self.lock_timeout else {
+        let limit = match self.deadline {
+            Some(d) => {
+                let left = d.saturating_duration_since(Instant::now());
+                self.db.busy_timeout(left)?;
+                Some(left)
+            }
+            None => self.lock_timeout,
+        };
+        let Some(limit) = limit else {
             f.lock()?;
             return Ok(f);
         };
@@ -124,7 +146,7 @@ impl Store {
                     if start.elapsed() >= limit {
                         return Err(StoreError::LockTimeout);
                     }
-                    std::thread::sleep(LOCK_POLL);
+                    std::thread::sleep(LOCK_POLL.min(limit.saturating_sub(start.elapsed())));
                 }
                 Err(TryLockError::Error(e)) => return Err(e.into()),
             }

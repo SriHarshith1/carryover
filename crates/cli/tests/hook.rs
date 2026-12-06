@@ -147,11 +147,28 @@ fn hook_stop_finishes_within_two_seconds() {
         .open(e.home.join(".lock"))
         .unwrap();
     f.lock().unwrap();
+    // A large transcript, so read and clean use part of the budget.
+    let big = e.root.join("-Users-test-proj").join(format!("{B}.jsonl"));
+    let mut body = String::new();
+    for i in 0..8_000 {
+        let t = if i % 2 == 0 { "user" } else { "assistant" };
+        let parent = if i == 0 {
+            "null".to_string()
+        } else {
+            format!("\"u{}\"", i - 1)
+        };
+        let text = "lorem ipsum dolor sit amet ".repeat(12);
+        body.push_str(&format!("{{\"type\":\"{t}\",\"uuid\":\"u{i}\",\"parentUuid\":{parent},\"timestamp\":\"2026-01-01T10:00:00.000Z\",\"message\":{{\"role\":\"{t}\",\"content\":\"{text}\"}}}}\n"));
+    }
+    std::fs::write(&big, body).unwrap();
+    // Warm up: the first run of a fresh binary is slow on some systems.
+    stop(&e, "{}");
     let input = json!({"session_id": B, "transcript_path": transcript(&e)});
     let t = Instant::now();
     stop(&e, &input.to_string());
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
-    assert!(log(&e).contains("lock_timeout"));
+    let l = log(&e);
+    assert!(l.contains("lock_timeout") || l.contains("deadline"), "{l}");
     drop(f);
 }
 

@@ -4,6 +4,7 @@ use carryover_clean::{Redactor, clean};
 use carryover_format::{SessionId, SessionStatus};
 use carryover_store::{Store, Upsert};
 use std::collections::HashMap;
+use std::time::Instant;
 
 use crate::log::log_event;
 
@@ -16,9 +17,33 @@ pub struct PullReport {
     pub missing: u32,
 }
 
+/// The time budget ran out after read and clean, before the store write.
+#[derive(Debug)]
+pub struct DeadlineExceeded;
+
+impl std::fmt::Display for DeadlineExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("deadline exceeded")
+    }
+}
+
+impl std::error::Error for DeadlineExceeded {}
+
 /// Read, clean and store one source session.
 pub fn pull_one(store: &mut Store, adapter: &ClaudeCode, s: &SourceSession) -> Result<Upsert> {
-    let (up, _) = pull_checked(store, adapter, s)?;
+    let (up, _) = pull_checked(store, adapter, s, None)?;
+    Ok(up)
+}
+
+/// Like `pull_one`, but give up with `DeadlineExceeded` when `deadline` has
+/// passed after read and clean.
+pub fn pull_one_by(
+    store: &mut Store,
+    adapter: &ClaudeCode,
+    s: &SourceSession,
+    deadline: Instant,
+) -> Result<Upsert> {
+    let (up, _) = pull_checked(store, adapter, s, Some(deadline))?;
     Ok(up)
 }
 
@@ -26,9 +51,13 @@ fn pull_checked(
     store: &mut Store,
     adapter: &ClaudeCode,
     s: &SourceSession,
+    deadline: Option<Instant>,
 ) -> Result<(Upsert, bool)> {
     let raw = adapter.read(s)?;
     let (session, turns) = clean(&raw, adapter.prefix(), &s.hash, &Redactor::builtin());
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return Err(DeadlineExceeded.into());
+    }
     let partial = session.status == SessionStatus::Partial;
     let up = store.upsert_session(&session, &turns)?;
     Ok((up, partial))
@@ -71,7 +100,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
             continue;
         }
         present.push(SessionId::new(adapter.prefix(), &s.source_id));
-        match pull_checked(store, adapter, s) {
+        match pull_checked(store, adapter, s, None) {
             Ok((up, partial)) => {
                 match up {
                     Upsert::Written => report.written += 1,
