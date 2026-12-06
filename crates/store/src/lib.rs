@@ -52,6 +52,41 @@ pub struct Store {
     deadline: Option<Instant>,
 }
 
+/// Add the columns a Plan 1 store lacks. `CREATE TABLE IF NOT EXISTS` keeps
+/// an old table as it is, so new columns come in through `ALTER TABLE`.
+fn migrate(db: &Connection) -> Result<(), StoreError> {
+    let mut cols = Vec::new();
+    {
+        let mut stmt = db.prepare("PRAGMA table_info(sessions)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        for r in rows {
+            cols.push(r?);
+        }
+    }
+    for (name, ddl) in [
+        (
+            "private",
+            "ALTER TABLE sessions ADD COLUMN private INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "clean_version",
+            "ALTER TABLE sessions ADD COLUMN clean_version INTEGER NOT NULL DEFAULT 1",
+        ),
+    ] {
+        if !cols.iter().any(|c| c == name) {
+            db.execute_batch(ddl)?;
+        }
+    }
+    Ok(())
+}
+
+/// Stored session JSON, with `private` taken from its own column.
+fn with_private(json: &str, private: bool) -> Result<Session, StoreError> {
+    let mut s: Session = serde_json::from_str(json)?;
+    s.private = private;
+    Ok(s)
+}
+
 fn stamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
@@ -96,12 +131,17 @@ impl Store {
         db.busy_timeout(busy)?;
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         db.execute_batch(SCHEMA)?;
+        migrate(&db)?;
         Ok(Store {
             root: root.to_path_buf(),
             db,
             lock_timeout: None,
             deadline: None,
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Give up waiting for the store lock after `d` (default: wait without limit).
@@ -159,18 +199,26 @@ impl Store {
             .join(format!("{}.jsonl", id.file_stem()))
     }
 
-    pub fn upsert_session(&mut self, s: &Session, turns: &[Turn]) -> Result<Upsert, StoreError> {
+    /// Write a session. Same source hash and same `clean_version`: unchanged.
+    /// The `private` flag is never changed here (see `set_private`).
+    pub fn upsert_session(
+        &mut self,
+        s: &Session,
+        turns: &[Turn],
+        clean_version: u32,
+    ) -> Result<Upsert, StoreError> {
         let _guard = self.acquire()?;
-        let old: Option<(String, String)> = self
+        let old: Option<(String, String, u32)> = self
             .db
             .query_row(
-                "SELECT source_hash, json FROM sessions WHERE id = ?1",
+                "SELECT source_hash, json, clean_version FROM sessions WHERE id = ?1",
                 [s.id.as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        if let Some((hash, old_json)) = &old
+        if let Some((hash, old_json, old_version)) = &old
             && *hash == s.source_hash
+            && *old_version == clean_version
         {
             // Same bytes. Only a status change (for example source_missing
             // back to ok) needs a write.
@@ -203,9 +251,18 @@ impl Store {
             }
         }
         tx.execute(
-            "INSERT OR REPLACE INTO sessions(id, json, source_hash, ended, facts_pending) \
-             VALUES (?1, ?2, ?3, ?4, 1)",
-            params![s.id.as_str(), json, s.source_hash, stamp(s.ended)],
+            "INSERT INTO sessions(id, json, source_hash, ended, facts_pending, clean_version) \
+             VALUES (?1, ?2, ?3, ?4, 1, ?5) \
+             ON CONFLICT(id) DO UPDATE SET json = excluded.json, \
+             source_hash = excluded.source_hash, ended = excluded.ended, \
+             facts_pending = 1, clean_version = excluded.clean_version",
+            params![
+                s.id.as_str(),
+                json,
+                s.source_hash,
+                stamp(s.ended),
+                clean_version
+            ],
         )?;
         tx.commit()?;
         self.rewrite_index()?;
@@ -223,16 +280,18 @@ impl Store {
     }
 
     pub fn session(&self, id: &SessionId) -> Result<Option<(Session, Vec<Turn>)>, StoreError> {
-        let json: Option<String> = self
+        let row: Option<(String, bool)> = self
             .db
             .query_row(
-                "SELECT json FROM sessions WHERE id = ?1",
+                "SELECT json, private FROM sessions WHERE id = ?1",
                 [id.as_str()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let Some(json) = json else { return Ok(None) };
-        let session: Session = serde_json::from_str(&json)?;
+        let Some((json, private)) = row else {
+            return Ok(None);
+        };
+        let session = with_private(&json, private)?;
         let text = fs::read_to_string(self.session_path(id))?;
         let turns = text
             .lines()
@@ -245,13 +304,27 @@ impl Store {
     pub fn list_sessions(&self) -> Result<Vec<Session>, StoreError> {
         let mut stmt = self
             .db
-            .prepare("SELECT json FROM sessions ORDER BY ended DESC, id ASC")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            .prepare("SELECT json, private FROM sessions ORDER BY ended DESC, id ASC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(serde_json::from_str(&r?)?);
+            let (json, private) = r?;
+            out.push(with_private(&json, private)?);
         }
         Ok(out)
+    }
+
+    /// Mark a session private (never suggested) or not. False if no such session.
+    pub fn set_private(&self, id: &SessionId, private: bool) -> Result<bool, StoreError> {
+        let _guard = self.acquire()?;
+        let n = self.db.execute(
+            "UPDATE sessions SET private = ?1 WHERE id = ?2",
+            params![private, id.as_str()],
+        )?;
+        if n > 0 {
+            self.rewrite_index()?;
+        }
+        Ok(n > 0)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, StoreError> {

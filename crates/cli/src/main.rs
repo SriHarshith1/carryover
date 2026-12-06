@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, anyhow};
-use carryover_adapters::{ClaudeCode, source_session};
+use carryover_adapters::{ClaudeCode, SourceAdapter, source_session};
 use carryover_cli::pull::{pull_all, pull_one};
 use carryover_format::{SessionId, main_thread};
 use carryover_store::Store;
@@ -122,7 +122,10 @@ fn run(cli: Cli) -> Result<()> {
                 .ok_or_else(|| anyhow!("no source session {id}"))?;
             let s = source_session(&path)?.ok_or_else(|| anyhow!("no source session {id}"))?;
             pull_one(&mut store, &adapter, &s)?;
-            println!("pulled cc:{}", s.source_id);
+            println!(
+                "pulled {}",
+                SessionId::new(adapter.prefix(), &s.source_id).as_str()
+            );
         }
         Cmd::Pull { .. } => {
             let r = pull_all(&mut store, &adapter)?;

@@ -16,6 +16,8 @@ pub const FORMAT_VERSION: u32 = 1;
 pub enum FormatError {
     #[error("unsupported format version {found} (supported: {supported})")]
     UnsupportedVersion { found: u32, supported: u32 },
+    #[error("bad session id")]
+    BadSessionId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

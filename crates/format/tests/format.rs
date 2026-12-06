@@ -113,3 +113,39 @@ fn main_thread_unknown_leaf_falls_back() {
     let turns = tree();
     assert_eq!(ids(main_thread(&turns, Some("zzz"))), ["a", "b", "c"]);
 }
+
+#[test]
+fn parse_accepts_store_ids() {
+    let id = SessionId::parse("cc:c9c635f8-da12-4ed7-bd23-d5e628678188").unwrap();
+    assert_eq!(id.as_str(), "cc:c9c635f8-da12-4ed7-bd23-d5e628678188");
+}
+
+#[test]
+fn parse_rejects_paths() {
+    let long = format!("cc:{}", "a".repeat(65));
+    for bad in [
+        "cc:../x",
+        "cc:a/b",
+        "../cc:a",
+        "cc:",
+        "CC:a",
+        "cc:a b",
+        "cc:a:b",
+        ":a",
+        "abcdefghi:a",
+        long.as_str(),
+    ] {
+        assert_eq!(
+            SessionId::parse(bad),
+            Err(FormatError::BadSessionId),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn deserialize_rejects_bad_id() {
+    assert!(serde_json::from_str::<SessionId>("\"cc:../x\"").is_err());
+    let ok: SessionId = serde_json::from_str("\"cc:abc-1\"").unwrap();
+    assert_eq!(ok.as_str(), "cc:abc-1");
+}

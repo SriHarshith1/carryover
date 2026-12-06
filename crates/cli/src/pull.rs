@@ -65,7 +65,7 @@ fn pull_checked(
         return Err(DeadlineExceeded.into());
     }
     let partial = session.status == SessionStatus::Partial;
-    let up = store.upsert_session(&session, &turns)?;
+    let up = store.upsert_session(&session, &turns, carryover_clean::CLEAN_VERSION)?;
     Ok((up, partial))
 }
 
@@ -120,7 +120,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
                 report.skipped += 1;
                 let id = SessionId::new(adapter.prefix(), &s.source_id);
                 log_event(
-                    &Store::home(),
+                    store.root(),
                     "pull_error",
                     &[("session", id.as_str()), ("kind", error_kind(&e))],
                 );

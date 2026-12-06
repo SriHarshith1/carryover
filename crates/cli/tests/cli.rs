@@ -300,3 +300,21 @@ fn unreadable_file_is_not_marked_missing() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("missing 0"), "{stdout}");
 }
+
+/// Run with CARRYOVER_HOME set to another folder: the log must go to the
+/// opened store, not to `Store::home()`.
+#[test]
+fn pull_logs_to_store_root() {
+    let e = env();
+    let store_root = e.home.join("other");
+    let mut st = carryover_store::Store::open(&store_root).unwrap();
+    // A folder where the session file must go makes the write fail.
+    std::fs::create_dir_all(store_root.join(format!("sessions/cc_{B}.jsonl"))).unwrap();
+    let a = carryover_adapters::ClaudeCode {
+        root: e.root.clone(),
+    };
+    let r = carryover_cli::pull::pull_all(&mut st, &a).unwrap();
+    assert!(r.skipped >= 1);
+    let log = std::fs::read_to_string(store_root.join("logs/carryover.log")).unwrap();
+    assert!(log.contains("pull_error"), "{log}");
+}
