@@ -9,3 +9,17 @@ ignore = []
 
 [bans]
 multiple-versions = "warn"
+# Core rule: no network code. Plan 2 opts in per crate with `wrappers`.
+deny = [
+    { crate = "reqwest" },
+    { crate = "hyper" },
+    { crate = "ureq" },
+    { crate = "isahc" },
+    { crate = "curl" },
+    { crate = "attohttpc" },
+    { crate = "surf" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
