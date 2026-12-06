@@ -338,3 +338,16 @@ fn mcp_answers_on_stdio() {
     assert_eq!(lines.len(), 2, "{text}");
     assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn pack_checks_ids_before_starting() {
+    let e = env();
+    cmd(&e, &["pack", "cc:a", "cc:b", "cc:c", "cc:d", "--no-open"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("at most 3 sessions"));
+    cmd(&e, &["pack", "cc:../x", "--no-open"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not a session id"));
+}

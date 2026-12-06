@@ -41,6 +41,14 @@ enum Cmd {
     },
     /// MCP server on stdio (tools: request_context, get_approved)
     Mcp,
+    /// Open the UI export page for 1-3 sessions (the copy needs your click)
+    Pack {
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Local UI on 127.0.0.1: approve requests, browse sessions, export
     Ui {
         /// Port to listen on (0 picks a free one)
@@ -117,6 +125,17 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Ui { port, no_open } => {
             drop(store);
             carryover_ui::run_blocking(Store::home(), port, !no_open, "/")?;
+        }
+        Cmd::Pack { ids, no_open } => {
+            if ids.len() > carryover_gate::MAX_SESSIONS {
+                return Err(anyhow!("at most 3 sessions per export"));
+            }
+            for id in &ids {
+                SessionId::parse(id).map_err(|_| anyhow!("not a session id: {id}"))?;
+            }
+            drop(store);
+            let path = format!("/export?sessions={}", ids.join(","));
+            carryover_ui::run_blocking(Store::home(), 0, !no_open, &path)?;
         }
         Cmd::Mcp => {
             let gate = carryover_gate::Gate::new(&store, carryover_clean::Redactor::builtin());

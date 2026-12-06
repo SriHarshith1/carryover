@@ -2,8 +2,12 @@
 //! Local UI: an axum server on 127.0.0.1 with plain HTML forms. No
 //! JavaScript. Every route sits behind `guard::guard`.
 
+mod audit;
+pub mod clipboard;
+mod export;
 pub mod guard;
 pub mod html;
+mod requests;
 mod sessions;
 
 use axum::Router;
@@ -23,6 +27,7 @@ pub struct AppState {
     pub port: u16,
     pub token: String,
     pub csrf: String,
+    pub clipboard: Arc<dyn clipboard::Clipboard>,
 }
 
 impl AppState {
@@ -33,16 +38,18 @@ impl AppState {
             port,
             token: carryover_gate::random_hex(32)?,
             csrf: carryover_gate::random_hex(32)?,
+            clipboard: Arc::new(clipboard::Pbcopy),
         })
     }
 
-    /// Fixed values, for tests.
+    /// Fixed values and an in-memory clipboard, for tests.
     pub fn for_test(home: PathBuf, port: u16, token: &str, csrf: &str) -> AppState {
         AppState {
             home,
             port,
             token: token.into(),
             csrf: csrf.into(),
+            clipboard: Arc::new(clipboard::FakeClipboard::default()),
         }
     }
 }
@@ -110,10 +117,6 @@ async fn root(State(state): Shared) -> Response {
     .await
 }
 
-async fn requests_placeholder() -> Response {
-    Html(html::page("Requests", "<h1>Requests</h1>")).into_response()
-}
-
 async fn style() -> Response {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
@@ -129,7 +132,16 @@ pub fn router(state: AppState) -> Router {
         .route("/sessions", get(sessions::list))
         .route("/sessions/{id}", get(sessions::view))
         .route("/sessions/{id}/private", post(sessions::set_private))
-        .route("/requests", get(requests_placeholder))
+        .route("/requests", get(requests::list))
+        .route("/requests/{id}", get(requests::detail))
+        .route("/requests/{id}/preview", post(requests::preview))
+        .route("/requests/{id}/approve", post(requests::approve))
+        .route("/requests/{id}/block", post(requests::block))
+        .route("/export", get(export::form))
+        .route("/export/preview", post(export::preview))
+        .route("/export/copy", post(export::copy))
+        .route("/audit", get(audit::audit))
+        .route("/facts", get(audit::facts))
         .route("/static/style.css", get(style))
         .layer(from_fn_with_state(state.clone(), guard::guard))
         .with_state(state)
