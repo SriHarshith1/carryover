@@ -3,8 +3,8 @@ mod common;
 use carryover_clean::Redactor;
 use carryover_format::{Request, RequestStatus};
 use carryover_gate::{Fetch, Gate, GateError, PackOptions};
-use chrono::{Duration, Utc};
 use common::{fixture, id};
+use jiff::Timestamp;
 
 fn gate(st: &carryover_store::Store) -> Gate<'_> {
     Gate::new(st, Redactor::builtin())
@@ -18,7 +18,7 @@ fn backdated(id: &str, minutes: i64) -> Request {
         query: "q".into(),
         sessions: vec![],
         status: RequestStatus::Pending,
-        created: Utc::now() - Duration::minutes(minutes),
+        created: Timestamp::now() - jiff::SignedDuration::from_mins(minutes),
         decided: None,
         sent_hash: None,
     }
@@ -170,7 +170,7 @@ fn fetch_after_fetch_ttl_is_expired() {
             &[id("aaa")],
             Some("TEXT"),
             Some("sha256:x"),
-            Utc::now() - Duration::minutes(11),
+            Timestamp::now() - jiff::SignedDuration::from_mins(11),
         )
         .unwrap();
     assert!(matches!(g.get_approved("r_1").unwrap(), Fetch::Expired));

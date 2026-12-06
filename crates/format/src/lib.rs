@@ -6,7 +6,7 @@ mod thread;
 pub use ids::SessionId;
 pub use thread::main_thread;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub enum FormatError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Manifest {
     pub format_version: u32,
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     pub sources: Vec<SourceInfo>,
 }
 
@@ -31,7 +31,7 @@ pub struct Manifest {
 pub struct SourceInfo {
     pub app: String,
     pub path: String,
-    pub last_pull: Option<DateTime<Utc>>,
+    pub last_pull: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -47,8 +47,8 @@ pub struct Session {
     pub id: SessionId,
     pub app: String,
     pub title: Option<String>,
-    pub started: DateTime<Utc>,
-    pub ended: DateTime<Utc>,
+    pub started: Timestamp,
+    pub ended: Timestamp,
     pub folder: Option<String>,
     pub git_branch: Option<String>,
     pub models: Vec<String>,
@@ -75,7 +75,7 @@ pub struct Turn {
     pub parent: Option<String>,
     pub role: Role,
     pub model: Option<String>,
-    pub ts: DateTime<Utc>,
+    pub ts: Timestamp,
     pub text: String,
     pub sidechain: bool,
 }
@@ -101,7 +101,7 @@ pub struct Fact {
     pub status: FactStatus,
     pub supersedes: Option<String>,
     pub source: SourceRef,
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// State of an export request. Also the audit trail of what left.
@@ -134,15 +134,15 @@ pub struct Request {
     pub query: String,
     pub sessions: Vec<SessionId>,
     pub status: RequestStatus,
-    pub created: DateTime<Utc>,
-    pub decided: Option<DateTime<Utc>>,
+    pub created: Timestamp,
+    pub decided: Option<Timestamp>,
     pub sent_hash: Option<String>,
 }
 
 /// One audit log line. `detail` holds IDs, counts and hashes only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AuditEvent {
-    pub ts: DateTime<Utc>,
+    pub ts: Timestamp,
     pub request: Option<String>,
     pub event: String,
     pub detail: String,

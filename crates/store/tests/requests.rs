@@ -3,10 +3,10 @@ use carryover_format::{
     SourceRef, Turn,
 };
 use carryover_store::Store;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 
-fn ts(n: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_700_000_000 + n, 0).unwrap()
+fn ts(n: i64) -> Timestamp {
+    Timestamp::from_second(1_700_000_000 + n).unwrap()
 }
 
 fn req(id: &str, client: &str, created: i64) -> Request {
@@ -338,4 +338,21 @@ fn active_facts_newest_first_with_limit() {
         .map(|f| f.id)
         .collect();
     assert_eq!(mine, ["f_1", "f_2", "f_3"]);
+}
+
+/// The SQL sort key keeps chrono's fixed 9-digit shape, so rows written
+/// before and after the switch sort together.
+#[test]
+fn stamp_column_keeps_fixed_nanos_shape() {
+    let d = tempfile::tempdir().unwrap();
+    let st = open(&d);
+    st.insert_fact(&fact("f_1", "a", FactStatus::Active, 0))
+        .unwrap();
+    let db = rusqlite::Connection::open(d.path().join("home/index.sqlite")).unwrap();
+    let created: String = db
+        .query_row("SELECT created FROM facts WHERE id = 'f_1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
 }

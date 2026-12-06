@@ -3,7 +3,7 @@ use carryover_facts::testing::ScriptedLlm;
 use carryover_facts::{FactsConfig, LlmError};
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
 use carryover_store::Store;
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use std::path::{Path, PathBuf};
 
 fn put(root: &Path, id: &str, ended: i64) -> SessionId {
@@ -12,8 +12,8 @@ fn put(root: &Path, id: &str, ended: i64) -> SessionId {
         id: SessionId::new("cc", id),
         app: "claude-code".into(),
         title: None,
-        started: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
-        ended: Utc.timestamp_opt(1_700_000_000 + ended, 0).unwrap(),
+        started: Timestamp::from_second(1_700_000_000).unwrap(),
+        ended: Timestamp::from_second(1_700_000_000 + ended).unwrap(),
         folder: None,
         git_branch: None,
         models: vec![],

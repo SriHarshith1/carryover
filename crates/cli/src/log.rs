@@ -11,7 +11,7 @@ fn try_log(home: &Path, event: &str, fields: &[(&str, &str)]) -> std::io::Result
     let dir = home.join("logs");
     create_private_dir(&dir)?;
     let mut obj = serde_json::Map::new();
-    obj.insert("ts".into(), chrono::Utc::now().to_rfc3339().into());
+    obj.insert("ts".into(), jiff::Timestamp::now().to_string().into());
     obj.insert("event".into(), event.into());
     for (k, v) in fields {
         obj.insert((*k).into(), (*v).into());

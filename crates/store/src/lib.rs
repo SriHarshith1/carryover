@@ -8,7 +8,7 @@ use carryover_format::{
     FORMAT_VERSION, FormatError, Manifest, Session, SessionId, SessionStatus, SourceInfo, Turn,
     check_version,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -89,8 +89,13 @@ fn with_private(json: &str, private: bool) -> Result<Session, StoreError> {
     Ok(s)
 }
 
-pub(crate) fn stamp(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Nanos, true)
+pub(crate) fn stamp(t: Timestamp) -> String {
+    // Fixed 9-digit fraction: the SQL columns sort as text.
+    format!(
+        "{}.{:09}Z",
+        t.strftime("%Y-%m-%dT%H:%M:%S"),
+        t.subsec_nanosecond().max(0)
+    )
 }
 
 impl Store {
@@ -119,7 +124,7 @@ impl Store {
         } else {
             let m = Manifest {
                 format_version: FORMAT_VERSION,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 sources: vec![],
             };
             files::atomic_write(&manifest_path, &serde_json::to_vec_pretty(&m)?)?;
@@ -409,7 +414,7 @@ impl Store {
         &mut self,
         app: &str,
         path: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), StoreError> {
         let _guard = self.acquire()?;
         let mp = self.root.join("manifest.json");

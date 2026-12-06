@@ -1,13 +1,13 @@
 use carryover_format::{FORMAT_VERSION, Manifest, Role, Session, SessionId, SessionStatus, Turn};
 use carryover_store::{Store, StoreError, Upsert};
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use rusqlite::Connection;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn ts(n: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_700_000_000 + n, 0).unwrap()
+fn ts(n: i64) -> Timestamp {
+    Timestamp::from_second(1_700_000_000 + n).unwrap()
 }
 
 fn sess(id: &str, hash: &str, ended: i64, turns: u32) -> Session {

@@ -3,7 +3,7 @@
 
 use crate::{Store, StoreError, stamp};
 use carryover_format::{AuditEvent, Fact, FactStatus, Request, RequestStatus, SessionId};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
 fn parse<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, StoreError> {
@@ -82,7 +82,7 @@ impl Store {
         sessions: &[SessionId],
         content: Option<&str>,
         sent_hash: Option<&str>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<bool, StoreError> {
         let tx = self.db.unchecked_transaction()?;
         let json: Option<String> = tx
@@ -164,9 +164,9 @@ impl Store {
         let mut out = Vec::new();
         for row in rows {
             let (ts, request, event, detail) = row?;
-            let ts = DateTime::parse_from_rfc3339(&ts)
-                .map_err(|e| StoreError::NotFound(format!("bad audit time: {e}")))?
-                .with_timezone(&Utc);
+            let ts: Timestamp = ts
+                .parse()
+                .map_err(|e| StoreError::NotFound(format!("bad audit time: {e}")))?;
             out.push(AuditEvent {
                 ts,
                 request,

@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
 use carryover_store::Store;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 
-pub fn ts(n: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_764_900_000 + n, 0).unwrap()
+pub fn ts(n: i64) -> Timestamp {
+    Timestamp::from_second(1_764_900_000 + n).unwrap()
 }
 
 pub fn session(id: &str, title: Option<&str>, turns: u32) -> Session {

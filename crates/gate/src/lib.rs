@@ -10,13 +10,13 @@ pub use pack::{PackOptions, Preview, render};
 use carryover_clean::{KindSet, Redactor};
 use carryover_format::{AuditEvent, Request, RequestStatus, Session, SessionId, Turn};
 use carryover_store::{Store, StoreError};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
 pub const MAX_SESSIONS: usize = 3;
-pub const REQUEST_TTL: Duration = Duration::minutes(10);
-pub const FETCH_TTL: Duration = Duration::minutes(10);
+pub const REQUEST_TTL: SignedDuration = SignedDuration::from_mins(10);
+pub const FETCH_TTL: SignedDuration = SignedDuration::from_mins(10);
 pub const MAX_QUERY_CHARS: usize = 500;
 pub const MAX_REASON_CHARS: usize = 500;
 pub const MAX_PENDING_PER_CLIENT: usize = 5;
@@ -115,7 +115,7 @@ impl<'a> Gate<'a> {
 
     fn audit(&self, request: Option<&str>, event: &str, detail: String) -> Result<(), GateError> {
         self.store.audit(&AuditEvent {
-            ts: Utc::now(),
+            ts: Timestamp::now(),
             request: request.map(str::to_string),
             event: event.to_string(),
             detail,
@@ -126,10 +126,10 @@ impl<'a> Gate<'a> {
     /// Expire pending requests older than `REQUEST_TTL`, and approved ones
     /// decided more than `FETCH_TTL` ago (their content is deleted).
     pub fn sweep(&self) -> Result<usize, GateError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut n = 0;
         for r in self.store.requests(Some(RequestStatus::Pending), 100_000)? {
-            if now - r.created > REQUEST_TTL {
+            if now.duration_since(r.created) > REQUEST_TTL {
                 self.expire(&r.id)?;
                 n += 1;
             }
@@ -138,7 +138,7 @@ impl<'a> Gate<'a> {
             .store
             .requests(Some(RequestStatus::Approved), 100_000)?
         {
-            if r.decided.is_some_and(|d| now - d > FETCH_TTL) {
+            if r.decided.is_some_and(|d| now.duration_since(d) > FETCH_TTL) {
                 self.expire(&r.id)?;
                 n += 1;
             }
@@ -175,7 +175,7 @@ impl<'a> Gate<'a> {
             query: query.to_string(),
             sessions: sessions.clone(),
             status: RequestStatus::Pending,
-            created: Utc::now(),
+            created: Timestamp::now(),
             decided: None,
             sent_hash: None,
         })?;
@@ -297,7 +297,7 @@ impl<'a> Gate<'a> {
             &ids,
             Some(&p.text),
             Some(&p.hash),
-            Utc::now(),
+            Timestamp::now(),
         )? {
             return Err(GateError::NotPending);
         }
@@ -321,7 +321,7 @@ impl<'a> Gate<'a> {
             &r.sessions,
             None,
             None,
-            Utc::now(),
+            Timestamp::now(),
         )? {
             return Err(GateError::NotPending);
         }
@@ -343,7 +343,7 @@ impl<'a> Gate<'a> {
         }
         let ids = Self::checked(sessions)?;
         let id = format!("r_{}", random_hex(8)?);
-        let now: DateTime<Utc> = Utc::now();
+        let now: Timestamp = Timestamp::now();
         self.store.insert_request(&Request {
             id: id.clone(),
             client: "paste".to_string(),

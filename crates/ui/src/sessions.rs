@@ -89,7 +89,7 @@ pub async fn list(State(state): Shared, Query(q): Query<ListQuery>) -> Response 
                 url(s.id.as_str()),
                 title(&s),
                 badges(&s),
-                s.ended.format("%Y-%m-%d %H:%M"),
+                s.ended.strftime("%Y-%m-%d %H:%M"),
                 esc(s.folder.as_deref().unwrap_or("")),
                 s.turns,
                 esc(s.id.as_str())
@@ -114,7 +114,7 @@ fn turn_html(t: &Turn) -> String {
     format!(
         "<div class=\"turn {class}\"><span class=\"who\">{name} · {} · {}</span>{}</div>",
         esc(&t.id),
-        t.ts.format("%Y-%m-%d %H:%M"),
+        t.ts.strftime("%Y-%m-%d %H:%M"),
         esc(&t.text)
     )
 }
@@ -141,7 +141,7 @@ pub async fn view(
         body.push_str(&format!(
             "<p class=\"meta\">{} · {} · {} turns · {}</p>",
             esc(s.id.as_str()),
-            s.started.format("%Y-%m-%d %H:%M"),
+            s.started.strftime("%Y-%m-%d %H:%M"),
             s.turns,
             esc(s.folder.as_deref().unwrap_or(""))
         ));

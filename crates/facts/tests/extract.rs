@@ -4,15 +4,15 @@ use carryover_facts::{FactsConfig, LlmError};
 use carryover_format::{
     Fact, FactStatus, Role, Session, SessionId, SessionStatus, SourceRef, Turn,
 };
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 
 fn sess(turns: &[Turn]) -> Session {
     Session {
         id: SessionId::new("cc", "s1"),
         app: "claude-code".into(),
         title: None,
-        started: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
-        ended: Utc.timestamp_opt(1_700_000_100, 0).unwrap(),
+        started: Timestamp::from_second(1_700_000_000).unwrap(),
+        ended: Timestamp::from_second(1_700_000_100).unwrap(),
         folder: None,
         git_branch: None,
         models: vec![],
@@ -34,7 +34,7 @@ fn chain(spec: &[(Role, String)]) -> Vec<Turn> {
             parent: (i > 0).then(|| format!("u{i}")),
             role: role.clone(),
             model: None,
-            ts: Utc.timestamp_opt(1_700_000_000 + i as i64, 0).unwrap(),
+            ts: Timestamp::from_second(1_700_000_000 + i as i64).unwrap(),
             text: text.clone(),
             sidechain: false,
         })
@@ -56,7 +56,7 @@ fn known(id: &str, text: &str) -> Fact {
             session: SessionId::new("cc", "s0"),
             turn: "z1".into(),
         },
-        created: Utc.timestamp_opt(1_600_000_000, 0).unwrap(),
+        created: Timestamp::from_second(1_600_000_000).unwrap(),
     }
 }
 

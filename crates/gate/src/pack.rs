@@ -98,7 +98,7 @@ pub fn render(
             .map(|t| red.text(t))
             .unwrap_or_else(|| "untitled".to_string());
         out.push_str(&format!("\n## Session {}: {}\n", s.id.as_str(), title));
-        let mut meta = vec![format!("Date: {}", s.started.format("%Y-%m-%d"))];
+        let mut meta = vec![format!("Date: {}", s.started.strftime("%Y-%m-%d"))];
         if let Some(f) = &s.folder {
             meta.push(format!("Folder: {}", red.text(f)));
         }
