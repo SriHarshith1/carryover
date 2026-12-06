@@ -36,6 +36,10 @@ fn pull_checked(
 
 /// Pull every discovered session. One failing session does not stop the run.
 pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
+    // A source root that is gone must not mark every stored session missing.
+    if !adapter.root.is_dir() {
+        anyhow::bail!("source root not found: {}", adapter.root.display());
+    }
     let disc = adapter.discover()?;
     let mut report = PullReport {
         skipped: disc.skipped,
@@ -56,7 +60,12 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
             }
         }
     }
-    let mut present = Vec::new();
+    // Unreadable files still exist at the source: they are present.
+    let mut present: Vec<SessionId> = disc
+        .unreadable
+        .iter()
+        .map(|id| SessionId::new(adapter.prefix(), id))
+        .collect();
     for (i, s) in disc.sessions.iter().enumerate() {
         if best.get(&s.source_id) != Some(&i) {
             continue;

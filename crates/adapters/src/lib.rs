@@ -79,6 +79,9 @@ pub struct Discovery {
     pub sessions: Vec<SourceSession>,
     /// `.jsonl` files skipped because of an unsafe name.
     pub skipped: u32,
+    /// Source ids of safely named `.jsonl` files that could not be read.
+    /// They count in `skipped` too, but they still exist at the source.
+    pub unreadable: Vec<String>,
 }
 
 pub trait SourceAdapter {

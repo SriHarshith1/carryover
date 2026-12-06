@@ -254,4 +254,31 @@ fn unreadable_file_is_skipped_in_discovery() {
     let d = d.unwrap();
     assert_eq!(d.sessions.len(), 2);
     assert_eq!(d.skipped, 2); // unsafe name + unreadable
+    assert_eq!(
+        d.unreadable,
+        vec!["11111111-1111-1111-1111-111111111111".to_string()]
+    );
+}
+
+#[test]
+fn unreadable_project_folder_is_skipped_not_fatal() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let good = tmp.path().join("-Users-test-proj");
+    fs::create_dir_all(&good).unwrap();
+    for e in fs::read_dir(root().join("-Users-test-proj")).unwrap() {
+        let e = e.unwrap();
+        fs::copy(e.path(), good.join(e.file_name())).unwrap();
+    }
+    let bad = tmp.path().join("-Users-test-locked");
+    fs::create_dir_all(&bad).unwrap();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).unwrap();
+    let d = ClaudeCode {
+        root: tmp.path().to_path_buf(),
+    }
+    .discover();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o755)).unwrap();
+    let d = d.unwrap();
+    assert_eq!(d.sessions.len(), 3);
+    assert_eq!(d.skipped, 2); // unsafe name + unreadable folder
 }

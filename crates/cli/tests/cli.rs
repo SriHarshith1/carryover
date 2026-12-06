@@ -261,3 +261,42 @@ fn unreadable_source_file_is_skipped_not_fatal() {
         "{stdout}"
     );
 }
+
+#[test]
+fn missing_root_is_an_error_and_status_recovers() {
+    let e = env();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let mut c = cmd(&e, &["pull", "--all"]);
+    c.env("CARRYOVER_CLAUDE_ROOT", e.root.join("nope"));
+    c.assert().failure();
+    let list = std::fs::read_to_string(e.home.join("sessions.jsonl")).unwrap();
+    assert!(!list.contains("source_missing"), "{list}");
+    cmd(&e, &["pull", "--all"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("written 0, unchanged 3"));
+    // a session marked missing returns to ok when its source comes back
+    let f = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
+    let saved = std::fs::read(&f).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    cmd(&e, &["pull", "--all"])
+        .assert()
+        .stdout(predicate::str::contains("missing 1"));
+    std::fs::write(&f, saved).unwrap();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let list = std::fs::read_to_string(e.home.join("sessions.jsonl")).unwrap();
+    assert!(!list.contains("source_missing"), "{list}");
+}
+
+#[test]
+fn unreadable_file_is_not_marked_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let bad = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = cmd(&e, &["pull", "--all"]).output().unwrap();
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("missing 0"), "{stdout}");
+}

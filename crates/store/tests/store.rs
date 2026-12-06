@@ -333,3 +333,19 @@ fn lock_timeout_waits_for_release() {
     assert_eq!(st.upsert_session(&s, &[]).unwrap(), Upsert::Written);
     holder.join().unwrap();
 }
+
+#[test]
+fn equal_hash_with_new_status_updates_row_and_index() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let a = sess("a", "h", 1, 0);
+    st.upsert_session(&a, &[]).unwrap();
+    st.mark_source_missing(&[], "claude-code").unwrap();
+    let (got, _) = st.session(&a.id).unwrap().unwrap();
+    assert_eq!(got.status, SessionStatus::SourceMissing);
+    assert_eq!(st.upsert_session(&a, &[]).unwrap(), Upsert::Unchanged);
+    let (got, _) = st.session(&a.id).unwrap().unwrap();
+    assert_eq!(got.status, SessionStatus::Ok);
+    let text = std::fs::read_to_string(d.path().join("home/sessions.jsonl")).unwrap();
+    assert!(!text.contains("source_missing"), "{text}");
+}

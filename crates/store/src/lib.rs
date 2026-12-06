@@ -139,15 +139,29 @@ impl Store {
 
     pub fn upsert_session(&mut self, s: &Session, turns: &[Turn]) -> Result<Upsert, StoreError> {
         let _guard = self.acquire()?;
-        let old: Option<String> = self
+        let old: Option<(String, String)> = self
             .db
             .query_row(
-                "SELECT source_hash FROM sessions WHERE id = ?1",
+                "SELECT source_hash, json FROM sessions WHERE id = ?1",
                 [s.id.as_str()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if old.as_deref() == Some(s.source_hash.as_str()) {
+        if let Some((hash, old_json)) = &old
+            && *hash == s.source_hash
+        {
+            // Same bytes. Only a status change (for example source_missing
+            // back to ok) needs a write.
+            let old_status = serde_json::from_str::<Session>(old_json)
+                .map(|o| o.status)
+                .ok();
+            if old_status.as_ref() != Some(&s.status) {
+                self.db.execute(
+                    "UPDATE sessions SET json = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(s)?, s.id.as_str()],
+                )?;
+                self.rewrite_index()?;
+            }
             return Ok(Upsert::Unchanged);
         }
         let mut body = Vec::new();

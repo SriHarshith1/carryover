@@ -99,6 +99,7 @@ impl SourceAdapter for ClaudeCode {
         let mut d = Discovery {
             sessions: Vec::new(),
             skipped: 0,
+            unreadable: Vec::new(),
         };
         let top = match std::fs::read_dir(&self.root) {
             Ok(t) => t,
@@ -111,8 +112,11 @@ impl SourceAdapter for ClaudeCode {
             .collect();
         dirs.sort();
         for dir in dirs {
-            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-                .map_err(io_err(&dir))?
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                d.skipped += 1;
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
                 .collect();
@@ -120,7 +124,13 @@ impl SourceAdapter for ClaudeCode {
             for f in files {
                 match source_session(&f) {
                     Ok(Some(s)) => d.sessions.push(s),
-                    Ok(None) | Err(_) => d.skipped += 1,
+                    Ok(None) => d.skipped += 1,
+                    Err(_) => {
+                        d.skipped += 1;
+                        if let Some(id) = safe_stem(&f) {
+                            d.unreadable.push(id);
+                        }
+                    }
                 }
             }
         }
