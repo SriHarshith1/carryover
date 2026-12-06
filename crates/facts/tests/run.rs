@@ -1,0 +1,132 @@
+use carryover_facts::run::{RunError, run_pending};
+use carryover_facts::testing::ScriptedLlm;
+use carryover_facts::{FactsConfig, LlmError};
+use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
+use carryover_store::Store;
+use chrono::{TimeZone, Utc};
+use std::path::{Path, PathBuf};
+
+fn put(root: &Path, id: &str, ended: i64) -> SessionId {
+    let mut st = Store::open(root).unwrap();
+    let s = Session {
+        id: SessionId::new("cc", id),
+        app: "claude-code".into(),
+        title: None,
+        started: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+        ended: Utc.timestamp_opt(1_700_000_000 + ended, 0).unwrap(),
+        folder: None,
+        git_branch: None,
+        models: vec![],
+        turns: 1,
+        private: false,
+        status: SessionStatus::Ok,
+        source_hash: format!("sha256:{id}"),
+        leaf: Some("u1".into()),
+    };
+    let t = Turn {
+        session: s.id.clone(),
+        id: "u1".into(),
+        parent: None,
+        role: Role::User,
+        model: None,
+        ts: s.started,
+        text: format!("synthetic chat {id}"),
+        sidechain: false,
+    };
+    st.upsert_session(&s, &[t], 2).unwrap();
+    s.id
+}
+
+fn setup() -> (tempfile::TempDir, PathBuf, SessionId, SessionId) {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    let a = put(&root, "a", 10);
+    let b = put(&root, "b", 20);
+    (d, root, a, b)
+}
+
+fn one(text: &str) -> String {
+    serde_json::json!({"facts": [{"text": text, "kind": "project", "turn": "t1", "supersedes": null}]})
+        .to_string()
+}
+
+fn pending(root: &Path) -> Vec<SessionId> {
+    Store::open(root).unwrap().facts_pending().unwrap()
+}
+
+#[test]
+fn runs_all_pending_and_clears_them() {
+    let (_d, root, _, _) = setup();
+    let llm = ScriptedLlm::ok(&[&one("Works on project B"), &one("Works on project A")]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!((r.done, r.facts_added, r.kept_pending), (2, 2, 0));
+    assert_eq!(r.ollama, None);
+    assert!(pending(&root).is_empty());
+    let lines = std::fs::read_to_string(root.join("facts.jsonl")).unwrap();
+    assert_eq!(lines.lines().count(), 2);
+}
+
+#[test]
+fn ollama_down_keeps_everything_pending() {
+    let (_d, root, _, _) = setup();
+    let llm = ScriptedLlm::down(LlmError::Unreachable);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!(r.ollama, Some("unreachable"));
+    assert_eq!(r.kept_pending, 2);
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(pending(&root).len(), 2);
+}
+
+#[test]
+fn stops_on_mid_run_llm_error() {
+    let (_d, root, _, _) = setup();
+    let llm = ScriptedLlm::new(vec![Ok(one("Works on project B")), Err(LlmError::Timeout)]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!((r.done, r.kept_pending), (1, 1));
+    assert_eq!(r.ollama, Some("timeout"));
+    assert_eq!(pending(&root).len(), 1);
+}
+
+#[test]
+fn private_session_is_skipped() {
+    let (_d, root, a, _) = setup();
+    Store::open(&root).unwrap().set_private(&a, true).unwrap();
+    let llm = ScriptedLlm::ok(&[&one("Works on project B")]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!((r.done, r.skipped_private), (1, 1));
+    assert_eq!(llm.calls(), 1);
+    assert_eq!(pending(&root), vec![a]);
+}
+
+#[test]
+fn second_run_is_busy() {
+    let (_d, root, _, _) = setup();
+    let f = std::fs::File::create(root.join("facts.lock")).unwrap();
+    f.lock().unwrap();
+    let llm = ScriptedLlm::ok(&[]);
+    assert!(matches!(
+        run_pending(&root, &llm, &FactsConfig::default(), None),
+        Err(RunError::Busy)
+    ));
+    assert_eq!(pending(&root).len(), 2);
+}
+
+#[test]
+fn only_runs_one_session() {
+    let (_d, root, a, b) = setup();
+    let llm = ScriptedLlm::ok(&[&one("Works on project B")]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), Some(&b)).unwrap();
+    assert_eq!(r.done, 1);
+    assert_eq!(pending(&root), vec![a]);
+}
+
+#[test]
+fn nothing_pending_does_not_call_ollama() {
+    let (_d, root, a, b) = setup();
+    let st = Store::open(&root).unwrap();
+    st.apply_facts(&a, "sha256:a", &[]).unwrap();
+    st.apply_facts(&b, "sha256:b", &[]).unwrap();
+    let llm = ScriptedLlm::down(LlmError::Unreachable);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!((r.done, r.kept_pending, r.ollama), (0, 0, None));
+}
