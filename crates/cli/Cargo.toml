@@ -19,6 +19,8 @@ carryover-format = { path = "../format" }
 carryover-adapters = { path = "../adapters" }
 carryover-clean = { path = "../clean" }
 carryover-store = { path = "../store" }
+carryover-gate = { path = "../gate" }
+carryover-mcp = { path = "../mcp" }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }

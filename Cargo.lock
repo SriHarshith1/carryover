@@ -161,6 +161,8 @@ dependencies = [
  "carryover-adapters",
  "carryover-clean",
  "carryover-format",
+ "carryover-gate",
+ "carryover-mcp",
  "carryover-store",
  "chrono",
  "clap",
@@ -192,6 +194,19 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "carryover-mcp"
+version = "0.1.0"
+dependencies = [
+ "carryover-clean",
+ "carryover-format",
+ "carryover-gate",
+ "carryover-store",
+ "chrono",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

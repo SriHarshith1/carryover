@@ -39,6 +39,8 @@ enum Cmd {
         #[command(subcommand)]
         action: HookCmd,
     },
+    /// MCP server on stdio (tools: request_context, get_approved)
+    Mcp,
     /// Print a stored session
     Show {
         id: String,
@@ -103,6 +105,19 @@ fn run(cli: Cli) -> Result<()> {
     let adapter = ClaudeCode::from_env();
     match cli.command {
         Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Mcp => {
+            let gate = carryover_gate::Gate::new(&store, carryover_clean::Redactor::builtin());
+            if let Err(e) =
+                carryover_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &gate)
+            {
+                carryover_cli::log::log_event(
+                    store.root(),
+                    "mcp_error",
+                    &[("kind", &format!("{:?}", e.kind()))],
+                );
+                return Err(e.into());
+            }
+        }
         Cmd::Pull {
             all: _,
             session: Some(id),

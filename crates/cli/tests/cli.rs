@@ -318,3 +318,23 @@ fn pull_logs_to_store_root() {
     let log = std::fs::read_to_string(store_root.join("logs/carryover.log")).unwrap();
     assert!(log.contains("pull_error"), "{log}");
 }
+
+#[test]
+fn mcp_answers_on_stdio() {
+    let e = env();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let out = cmd(&e, &["mcp"]).write_stdin(input).assert().success();
+    let text = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 2);
+}
