@@ -63,12 +63,18 @@ fn run(cli: Cli) -> Result<()> {
             all: _,
             session: Some(id),
         } => {
+            let ok = (1..=64).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            if !ok {
+                return Err(anyhow!("invalid session id"));
+            }
             let path = adapter
                 .root
                 .read_dir()?
                 .flatten()
                 .map(|d| d.path().join(format!("{id}.jsonl")))
-                .find(|p| p.is_file())
+                .filter(|p| p.is_file())
+                .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
                 .ok_or_else(|| anyhow!("no source session {id}"))?;
             let s = source_session(&path)?.ok_or_else(|| anyhow!("no source session {id}"))?;
             pull_one(&mut store, &adapter, &s)?;

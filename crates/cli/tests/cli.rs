@@ -144,13 +144,95 @@ fn show_unknown_id_fails_cleanly() {
         .stderr("no session cc:nope\n");
 }
 
+const BROKEN: &str = "33333333-3333-3333-3333-333333333333";
+
+fn set_mtime(p: &Path, secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+    f.set_modified(t).unwrap();
+}
+
 #[test]
-fn log_has_no_session_text() {
+fn failed_session_is_logged_counted_and_does_not_stop_run() {
     let e = env();
-    cmd(&e, &["pull", "--all"]).assert().success();
-    if let Ok(log) = std::fs::read_to_string(e.home.join("logs/carryover.log")) {
-        assert!(!log.contains("diskutil"));
+    // A directory where the session file must go makes only that store write fail.
+    std::fs::create_dir_all(e.home.join(format!("sessions/cc_{BROKEN}.jsonl"))).unwrap();
+    let out = cmd(&e, &["pull", "--all"]).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("written 2, unchanged 0, partial 0, skipped 2, missing 0"),
+        "{stdout}"
+    );
+    let log = std::fs::read_to_string(e.home.join("logs/carryover.log")).expect("log missing");
+    assert!(log.contains("pull_error"));
+    assert!(log.contains(&format!("cc:{BROKEN}")));
+    for word in ["diskutil", "Branch A", "Disk size"] {
+        assert!(!log.contains(word), "log leaks {word}");
     }
+}
+
+fn dup_title(older_is_dup: bool) -> (String, String) {
+    let e = env();
+    let orig = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
+    let dup_dir = e.root.join("-Users-other");
+    std::fs::create_dir_all(&dup_dir).unwrap();
+    let dup = dup_dir.join(format!("{B}.jsonl"));
+    let text = std::fs::read_to_string(&orig).unwrap();
+    std::fs::write(&dup, text.replace("Disk check", "Dup title")).unwrap();
+    let (o, d) = if older_is_dup {
+        (2000, 1000)
+    } else {
+        (1000, 2000)
+    };
+    set_mtime(&orig, o);
+    set_mtime(&dup, d);
+    let out = cmd(&e, &["pull", "--all"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let s = cmd(&e, &["search", "diskutil"]).output().unwrap();
+    (stdout, String::from_utf8_lossy(&s.stdout).to_string())
+}
+
+#[test]
+fn duplicate_source_id_keeps_newest_file() {
+    let (out, search) = dup_title(true);
+    assert!(
+        out.contains("written 3, unchanged 0, partial 0, skipped 2"),
+        "{out}"
+    );
+    assert!(search.contains("Disk check"), "{search}");
+    let (out, search) = dup_title(false);
+    assert!(
+        out.contains("written 3, unchanged 0, partial 0, skipped 2"),
+        "{out}"
+    );
+    assert!(search.contains("Dup title"), "{search}");
+}
+
+#[test]
+fn pull_session_rejects_unsafe_id() {
+    let e = env();
+    cmd(&e, &["pull", "--session", "../x"])
+        .assert()
+        .code(1)
+        .stderr("invalid session id\n");
+}
+
+#[test]
+fn pull_session_picks_newest_of_duplicates() {
+    let e = env();
+    let orig = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
+    let dup_dir = e.root.join("-Users-other");
+    std::fs::create_dir_all(&dup_dir).unwrap();
+    let dup = dup_dir.join(format!("{B}.jsonl"));
+    let text = std::fs::read_to_string(&orig).unwrap();
+    std::fs::write(&dup, text.replace("Disk check", "Dup title")).unwrap();
+    set_mtime(&orig, 1000);
+    set_mtime(&dup, 2000);
+    cmd(&e, &["pull", "--session", B]).assert().success();
+    cmd(&e, &["search", "diskutil"])
+        .assert()
+        .stdout(predicate::str::contains("Dup title"));
 }
 
 #[test]
