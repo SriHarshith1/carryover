@@ -5,7 +5,7 @@ mod claude_code;
 
 pub use claude_code::{ClaudeCode, source_session};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -51,7 +51,7 @@ pub enum RawKind {
 pub struct RawRecord {
     pub uuid: String,
     pub parent: Option<String>,
-    pub ts: DateTime<Utc>,
+    pub ts: Timestamp,
     pub kind: RawKind,
     pub message_id: Option<String>,
     pub model: Option<String>,

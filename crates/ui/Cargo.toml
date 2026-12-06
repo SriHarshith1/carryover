@@ -16,7 +16,7 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "form", "matched-path"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros", "signal"] }
 

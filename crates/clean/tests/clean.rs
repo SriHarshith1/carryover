@@ -165,8 +165,8 @@ fn empty_session_uses_epoch() {
     let (s, turns) = run(&raw);
     assert!(turns.is_empty());
     assert_eq!(s.turns, 0);
-    assert_eq!(s.started.timestamp(), 0);
-    assert_eq!(s.ended.timestamp(), 0);
+    assert_eq!(s.started.as_second(), 0);
+    assert_eq!(s.ended.as_second(), 0);
     assert_eq!(s.leaf, None);
 }
 
@@ -190,7 +190,7 @@ fn text_and_tool_use_in_separate_records_chain_without_fork() {
     use carryover_format::main_thread;
     use std::collections::HashMap;
 
-    let ts = |s: i64| chrono::DateTime::from_timestamp(1_700_000_000 + s, 0).unwrap();
+    let ts = |s: i64| jiff::Timestamp::from_second(1_700_000_000 + s).unwrap();
     let rec = |uuid: &str, parent: Option<&str>, kind, mid: Option<&str>, parts, s| RawRecord {
         uuid: uuid.into(),
         parent: parent.map(String::from),

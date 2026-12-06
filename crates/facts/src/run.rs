@@ -100,7 +100,7 @@ pub fn run_pending(
     if targets.is_empty() {
         return Ok(r);
     }
-    std::fs::write(root.join("facts.last"), chrono::Utc::now().to_rfc3339())?;
+    std::fs::write(root.join("facts.last"), jiff::Timestamp::now().to_string())?;
     if let Err(e) = client.check() {
         r.ollama = Some(e.kind());
         r.kept_pending = targets.len();

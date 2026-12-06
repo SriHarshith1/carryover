@@ -1,7 +1,7 @@
 use crate::{
     AdapterError, Discovery, RawKind, RawPart, RawRecord, RawSession, SourceAdapter, SourceSession,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -197,9 +197,7 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
 
 fn record(v: &Value, ty: &str) -> Option<RawRecord> {
     let uuid = str_of(v, "uuid")?;
-    let ts = DateTime::parse_from_rfc3339(v.get("timestamp")?.as_str()?)
-        .ok()?
-        .with_timezone(&Utc);
+    let ts: Timestamp = v.get("timestamp")?.as_str()?.parse().ok()?;
     let msg = v.get("message")?;
     Some(RawRecord {
         uuid,

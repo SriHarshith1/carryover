@@ -5,8 +5,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
 use carryover_store::Store;
 use carryover_ui::{AppState, router};
-use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
+use jiff::Timestamp;
 use tower::ServiceExt;
 
 pub const PORT: u16 = 7000;
@@ -33,8 +33,8 @@ pub fn session(id: &str, title: &str, texts: &[&str]) -> (Session, Vec<Turn>) {
         id: SessionId::new("cc", id),
         app: "claude-code".into(),
         title: Some(title.into()),
-        started: Utc.timestamp_opt(1_764_900_000, 0).unwrap(),
-        ended: Utc.timestamp_opt(1_764_900_100, 0).unwrap(),
+        started: Timestamp::from_second(1_764_900_000).unwrap(),
+        ended: Timestamp::from_second(1_764_900_100).unwrap(),
         folder: Some("~/proj".into()),
         git_branch: None,
         models: vec![],
@@ -57,7 +57,7 @@ pub fn session(id: &str, title: &str, texts: &[&str]) -> (Session, Vec<Turn>) {
                 Role::Assistant
             },
             model: None,
-            ts: Utc.timestamp_opt(1_764_900_000 + i as i64, 0).unwrap(),
+            ts: Timestamp::from_second(1_764_900_000 + i as i64).unwrap(),
             text: t.to_string(),
             sidechain: false,
         })

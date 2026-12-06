@@ -260,7 +260,7 @@ pub fn extract_session(
                     session: session.id.clone(),
                     turn: d.turn,
                 },
-                created: chrono::Utc::now(),
+                created: jiff::Timestamp::now(),
             });
         }
     }

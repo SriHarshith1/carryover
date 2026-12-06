@@ -131,7 +131,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
     store.set_last_pull(
         adapter.app(),
         &adapter.root.to_string_lossy(),
-        chrono::Utc::now(),
+        jiff::Timestamp::now(),
     )?;
     Ok(report)
 }

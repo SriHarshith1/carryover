@@ -4,8 +4,8 @@ use axum::http::StatusCode;
 use carryover_clean::Redactor;
 use carryover_format::{Request, RequestStatus, SessionId};
 use carryover_gate::{Gate, PackOptions};
-use chrono::{Duration, Utc};
 use common::*;
+use jiff::Timestamp;
 
 fn new_request(u: &Ui) -> String {
     let st = u.store();
@@ -129,7 +129,7 @@ async fn approve_expired_shows_not_pending() {
         query: "q".into(),
         sessions: vec![],
         status: RequestStatus::Pending,
-        created: Utc::now() - Duration::minutes(11),
+        created: Timestamp::now() - jiff::SignedDuration::from_mins(11),
         decided: None,
         sent_hash: None,
     })

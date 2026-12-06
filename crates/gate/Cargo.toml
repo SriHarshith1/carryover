@@ -10,7 +10,7 @@ publish.workspace = true
 carryover-clean = { path = "../clean" }
 carryover-format = { path = "../format" }
 carryover-store = { path = "../store" }
-chrono = { workspace = true }
+jiff = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 

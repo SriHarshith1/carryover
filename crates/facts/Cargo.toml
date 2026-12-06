@@ -15,7 +15,7 @@ carryover-store = { path = "../store" }
 carryover-gate = { path = "../gate" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 

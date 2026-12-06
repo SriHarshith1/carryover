@@ -14,5 +14,5 @@ serde_json = { workspace = true }
 carryover-clean = { path = "../clean" }
 carryover-format = { path = "../format" }
 carryover-store = { path = "../store" }
-chrono = { workspace = true }
+jiff = { workspace = true }
 tempfile = { workspace = true }

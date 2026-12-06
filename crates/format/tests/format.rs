@@ -1,8 +1,8 @@
 use carryover_format::*;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 
-fn ts(n: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_700_000_000 + n, 0).unwrap()
+fn ts(n: i64) -> Timestamp {
+    Timestamp::from_second(1_700_000_000 + n).unwrap()
 }
 
 fn turn(id: &str, parent: Option<&str>, t: i64, sidechain: bool) -> Turn {
@@ -151,4 +151,37 @@ fn deserialize_rejects_bad_id() {
     assert!(serde_json::from_str::<SessionId>("\"cc:../x\"").is_err());
     let ok: SessionId = serde_json::from_str("\"cc:abc-1\"").unwrap();
     assert_eq!(ok.as_str(), "cc:abc-1");
+}
+
+/// Stores written with chrono must still load: every RFC 3339 shape it wrote,
+/// and the offsets Claude Code transcripts use.
+#[test]
+fn old_timestamp_strings_still_parse() {
+    for (raw, secs, nanos) in [
+        ("2023-11-14T22:13:20Z", 1_700_000_000, 0),
+        ("2023-11-14T22:13:20.123Z", 1_700_000_000, 123_000_000),
+        ("2023-11-14T22:13:20.123456789Z", 1_700_000_000, 123_456_789),
+        ("2023-11-14T22:13:20.000000000Z", 1_700_000_000, 0),
+        ("2023-11-15T03:43:20+05:30", 1_700_000_000, 0),
+    ] {
+        let j = format!(
+            r#"{{"session":"cc:s1","id":"a","parent":null,"role":"user","model":null,"ts":"{raw}","text":"t","sidechain":false}}"#
+        );
+        let t: Turn = serde_json::from_str(&j).unwrap_or_else(|e| panic!("{raw}: {e}"));
+        let back = serde_json::to_value(&t).unwrap();
+        let again: Turn = serde_json::from_value(back.clone()).unwrap();
+        assert_eq!(again, t, "{raw} round trip");
+        let s = back["ts"].as_str().unwrap();
+        assert!(s.ends_with('Z'), "{s} must be UTC");
+        let expect = format!(
+            "2023-11-14T22:13:20{}Z",
+            if nanos == 0 {
+                String::new()
+            } else {
+                format!(".{}", format!("{nanos:09}").trim_end_matches('0'))
+            }
+        );
+        assert_eq!(s, expect, "{raw} serializes as {s}");
+        let _ = secs;
+    }
 }

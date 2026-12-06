@@ -3,7 +3,7 @@ use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
 use carryover_gate::{Gate, PackOptions};
 use carryover_mcp::{Server, serve};
 use carryover_store::Store;
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 fn store() -> (tempfile::TempDir, Store) {
@@ -13,8 +13,8 @@ fn store() -> (tempfile::TempDir, Store) {
         id: SessionId::new("cc", "aaa"),
         app: "claude-code".into(),
         title: Some("secret title words".into()),
-        started: Utc.timestamp_opt(1_764_900_000, 0).unwrap(),
-        ended: Utc.timestamp_opt(1_764_900_100, 0).unwrap(),
+        started: Timestamp::from_second(1_764_900_000).unwrap(),
+        ended: Timestamp::from_second(1_764_900_100).unwrap(),
         folder: None,
         git_branch: None,
         models: vec![],

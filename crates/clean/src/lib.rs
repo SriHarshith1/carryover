@@ -12,7 +12,7 @@ pub const CLEAN_VERSION: u32 = 2;
 
 use carryover_adapters::{RawKind, RawPart, RawRecord, RawSession};
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::{HashMap, HashSet};
 
 /// Where a draft turn gets its parent.
@@ -216,7 +216,7 @@ pub fn clean(
             models.push(m.clone());
         }
     }
-    let epoch = DateTime::<Utc>::UNIX_EPOCH;
+    let epoch = Timestamp::UNIX_EPOCH;
     let (started, ended) = if turns.is_empty() {
         (epoch, epoch)
     } else {

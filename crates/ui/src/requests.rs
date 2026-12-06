@@ -77,7 +77,7 @@ pub async fn list(State(state): Shared) -> Response {
                 url(&r.id),
                 esc(&r.id),
                 esc(&r.client),
-                (chrono::Utc::now() - r.created).num_minutes(),
+                jiff::Timestamp::now().duration_since(r.created).as_mins(),
                 esc(&r.reason),
                 esc(&r.query)
             ));
