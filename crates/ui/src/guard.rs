@@ -43,9 +43,13 @@ fn cookie_ok(state: &AppState, headers: &HeaderMap) -> bool {
 fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
+    let same_origin = site == Some("same-origin");
     let origin_ok = origin.is_none_or(|o| {
         o == format!("http://127.0.0.1:{}", state.port)
             || o == format!("http://localhost:{}", state.port)
+            // A browser sends `Origin: null` for some same-origin form posts.
+            // Accept it only with the browser-set `Sec-Fetch-Site: same-origin`.
+            || (o == "null" && same_origin)
     });
     origin_ok && site.is_none_or(|s| s == "same-origin")
 }
@@ -96,7 +100,7 @@ fn secure(mut r: Response) -> Response {
     for (k, v) in [
         ("content-security-policy", CSP),
         ("x-frame-options", "DENY"),
-        ("referrer-policy", "no-referrer"),
+        ("referrer-policy", "same-origin"),
         ("cache-control", "no-store"),
         ("x-content-type-options", "nosniff"),
     ] {

@@ -21,7 +21,7 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 
 | Threat | Control |
 |---|---|
-| CSRF from a web page | Every POST needs the `carryover_auth` cookie (`SameSite=Strict`, `HttpOnly`), a per-run `csrf` form field, and, when the browser sends them, an `Origin` of the UI itself and `Sec-Fetch-Site: same-origin`. |
+| CSRF from a web page | Every POST needs the `carryover_auth` cookie (`SameSite=Strict`, `HttpOnly`), a per-run `csrf` form field, and, when the browser sends them, an `Origin` of the UI itself and `Sec-Fetch-Site: same-origin`. `Origin: null` is accepted only together with `Sec-Fetch-Site: same-origin`. |
 | DNS rebinding | The UI refuses any `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. It binds to 127.0.0.1 only. |
 | Clickjacking | `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'`. |
 | Stolen UI link | The start token in `?t=` is random per run. It turns into a cookie, and the UI redirects to a URL without it. Tokens are compared in constant time. |

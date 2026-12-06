@@ -116,6 +116,45 @@ async fn post_cross_origin_is_403() {
     assert!(!u.store().list_sessions().unwrap().iter().any(|s| s.private));
 }
 
+/// Browsers send `Origin: null` on a same-origin form POST from a page with a
+/// strict referrer policy. `Sec-Fetch-Site` (set by the browser) proves it is ours.
+#[tokio::test]
+async fn post_from_browser_with_null_origin_is_allowed() {
+    let u = ui();
+    let mut req = post_req(
+        "/sessions/cc:aaa/private",
+        &format!("private=1&csrf={CSRF}"),
+    );
+    req.headers_mut().insert("origin", "null".parse().unwrap());
+    req.headers_mut()
+        .insert("sec-fetch-site", "same-origin".parse().unwrap());
+    let r = send(u.app(), req).await;
+    assert_ne!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(u.store().list_sessions().unwrap().iter().any(|s| s.private));
+}
+
+#[tokio::test]
+async fn post_with_null_origin_not_same_origin_is_403() {
+    let u = ui();
+    for site in [Some("cross-site"), Some("same-site"), None] {
+        let mut req = post_req(
+            "/sessions/cc:aaa/private",
+            &format!("private=1&csrf={CSRF}"),
+        );
+        req.headers_mut().insert("origin", "null".parse().unwrap());
+        if let Some(s) = site {
+            req.headers_mut()
+                .insert("sec-fetch-site", s.parse().unwrap());
+        }
+        assert_eq!(
+            send(u.app(), req).await.status,
+            StatusCode::FORBIDDEN,
+            "{site:?}"
+        );
+    }
+    assert!(!u.store().list_sessions().unwrap().iter().any(|s| s.private));
+}
+
 #[tokio::test]
 async fn security_headers_present() {
     let u = ui();
@@ -135,7 +174,7 @@ async fn security_headers_present() {
             "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'"
         );
         assert_eq!(r.headers["x-frame-options"], "DENY");
-        assert_eq!(r.headers["referrer-policy"], "no-referrer");
+        assert_eq!(r.headers["referrer-policy"], "same-origin");
         assert_eq!(r.headers["cache-control"], "no-store");
         assert_eq!(r.headers["x-content-type-options"], "nosniff");
     }
