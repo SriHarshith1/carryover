@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/format", "crates/adapters", "crates/clean", "crates/store", "crates/gate", "crates/mcp", "crates/ui", "crates/cli"]
+members = ["crates/format", "crates/adapters", "crates/clean", "crates/store", "crates/gate", "crates/mcp", "crates/ui", "crates/cli", "crates/facts"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,3 +25,4 @@ anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
 insta = "1.49.0"
+toml = "1.2.3"

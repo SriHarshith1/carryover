@@ -2,7 +2,7 @@
 
 Carryover copies your Claude Code sessions into a local store. It cleans the text and keeps it searchable. You can use it to move your own history between assistants.
 
-Carryover makes no network calls. Through Carryover, text leaves your Mac only when you approve it: at most 3 sessions, in the local UI, after you see the exact text. An assistant with file or shell access can still read `~/.carryover` itself. Block that folder in the assistant (see [docs/threat-model.md](docs/threat-model.md#limits)).
+Carryover makes no network calls, except to a local Ollama on 127.0.0.1 when you run facts. Through Carryover, text leaves your Mac only when you approve it: at most 3 sessions, in the local UI, after you see the exact text. An assistant with file or shell access can still read `~/.carryover` itself. Block that folder in the assistant (see [docs/threat-model.md](docs/threat-model.md#limits)).
 
 ## Install
 
@@ -51,6 +51,28 @@ Gemini CLI, in `~/.gemini/settings.json`:
 ```
 
 The flow: the assistant calls `request_context`, you pick at most 3 sessions in the UI and approve the preview, then the assistant calls `get_approved` and gets that exact text. Requests expire after 10 minutes. See [docs/threat-model.md](docs/threat-model.md).
+
+## Facts
+
+A fact is one short, cited sentence about you: a preference, a project, a decision, or a person you work with. A local Ollama model reads your sessions and writes the facts. Approved exports start with the facts of the approved sessions.
+
+1. Install [Ollama](https://ollama.com) and pull a local model: `ollama pull <model>`.
+2. Set the model in `~/.carryover/config.toml`:
+
+```toml
+[facts]
+model = "<model>"                 # required
+auto = false                      # true: run facts in the background after each Stop hook pull
+url = "http://127.0.0.1:11434"    # only http://127.0.0.1:<port> or http://[::1]:<port>
+num_ctx = 16384                   # model context size
+chunk_chars = 24000               # characters per model call
+max_chunks = 6                    # model calls per session (newest turns first)
+timeout_secs = 300
+```
+
+3. Run `carryover facts` (all pending sessions) or `carryover facts --session cc:<id>`. `--model` overrides the config. The UI facts page has a "Run facts now" button.
+
+Facts go to `~/.carryover/facts.jsonl` and the index. A new fact can supersede an old one. If Ollama is not running, sessions stay pending and the next run takes them. Ollama cloud models (names like `x:cloud` or `x-cloud`, or models that Ollama reports as remote) are refused: they send text off your Mac. Private sessions are skipped.
 
 ## Store
 

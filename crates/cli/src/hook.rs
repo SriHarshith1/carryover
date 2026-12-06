@@ -4,7 +4,8 @@
 //! never prints, and the caller always exits 0.
 
 use anyhow::{Result, anyhow, bail};
-use carryover_adapters::{AdapterError, ClaudeCode, source_session};
+use carryover_adapters::{AdapterError, ClaudeCode, SourceAdapter, source_session};
+use carryover_format::SessionId;
 use carryover_store::{Store, StoreError};
 use serde_json::{Value, json};
 use std::io::Read;
@@ -136,23 +137,47 @@ fn stop_inner(
     let mut store = Store::open_with_busy(home, left)
         .map_err(|_| "store")?
         .with_deadline(deadline);
-    pull_one_by(&mut store, &adapter, &s, deadline)
-        .map(|_| ())
-        .map_err(|e| {
-            if e.downcast_ref::<DeadlineExceeded>().is_some() {
-                "deadline"
-            } else if let Some(se) = e.downcast_ref::<StoreError>() {
-                if matches!(se, StoreError::LockTimeout) {
-                    "lock_timeout"
-                } else {
-                    "store"
-                }
-            } else if e.downcast_ref::<AdapterError>().is_some() {
-                "read"
+    let up = pull_one_by(&mut store, &adapter, &s, deadline).map_err(|e| {
+        if e.downcast_ref::<DeadlineExceeded>().is_some() {
+            "deadline"
+        } else if let Some(se) = e.downcast_ref::<StoreError>() {
+            if matches!(se, StoreError::LockTimeout) {
+                "lock_timeout"
             } else {
-                "other"
+                "store"
             }
-        })
+        } else if e.downcast_ref::<AdapterError>().is_some() {
+            "read"
+        } else {
+            "other"
+        }
+    })?;
+    drop(store);
+    let auto = carryover_facts::Config::load(home)
+        .is_ok_and(|cfg| crate::facts::should_spawn_facts(&cfg, &up))
+        && !carryover_facts::run::ran_within(home, carryover_facts::run::AUTO_DEBOUNCE);
+    if auto {
+        let id = SessionId::new(adapter.prefix(), &s.source_id);
+        spawn_facts(home, id.as_str());
+    }
+    Ok(())
+}
+
+/// Start `carryover facts --session <id> --quiet` in the background. The hook
+/// does not wait for it.
+fn spawn_facts(home: &Path, id: &str) {
+    use std::process::{Command, Stdio};
+    let spawned = std::env::current_exe().and_then(|exe| {
+        Command::new(exe)
+            .args(["facts", "--session", id, "--quiet"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    });
+    if spawned.is_err() {
+        crate::log::log_event(home, "facts_spawn_failed", &[("session", id)]);
+    }
 }
 
 fn settings_path() -> PathBuf {

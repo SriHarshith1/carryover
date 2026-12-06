@@ -62,6 +62,45 @@ fn hidden(body: &str, name: &str) -> String {
 
 #[tokio::test(flavor = "current_thread")]
 async fn request_approve_fetch_over_stdio() {
+    flow(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn get_approved_starts_with_facts() {
+    flow(true).await;
+}
+
+const FACT: &str = "Prefers synthetic test data";
+
+/// Run one session's facts through a fake Ollama (one fact citing t1).
+fn add_fact(home: &Path, root: &Path) {
+    use carryover_facts::testing::FakeOllama;
+    let reply =
+        json!({"facts": [{"text": FACT, "kind": "preference", "turn": "t1", "supersedes": null}]});
+    let f = FakeOllama::start(vec![
+        ("/api/version", 200, r#"{"version":"0.40.18"}"#.into()),
+        ("/api/show", 200, r#"{"details":{}}"#.into()),
+        ("/api/chat", 200, FakeOllama::chat_reply(&reply.to_string())),
+    ]);
+    std::fs::write(
+        home.join("config.toml"),
+        format!("[facts]\nurl = \"{}\"\n", f.url),
+    )
+    .unwrap();
+    let out = Command::new(bin())
+        .env("CARRYOVER_HOME", home)
+        .env("CARRYOVER_CLAUDE_ROOT", root)
+        .args(["facts", "--session", APPROVED, "--model", "llama-test:3b"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+async fn flow(with_facts: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let root = tmp.path().join("claude");
@@ -79,6 +118,9 @@ async fn request_approve_fetch_over_stdio() {
         .output()
         .unwrap();
     assert!(pulled.status.success());
+    if with_facts {
+        add_fact(&home, &root);
+    }
 
     let mut child = Command::new(bin())
         .env("CARRYOVER_HOME", &home)
@@ -158,6 +200,33 @@ async fn request_approve_fetch_over_stdio() {
     assert_eq!(got["result"]["isError"], json!(false), "{got}");
     let sent = got["result"]["content"][0]["text"].as_str().unwrap();
     assert_eq!(sent, approved_text, "sent text equals the approved preview");
+    if with_facts {
+        let facts_at = sent.find("## Facts").expect("facts section");
+        let session_at = sent.find("## Session").expect("session section");
+        assert!(facts_at < session_at, "facts come first");
+        let (_, turns) = Store::open(&home)
+            .unwrap()
+            .session(&carryover_format::SessionId::parse(APPROVED).unwrap())
+            .unwrap()
+            .unwrap();
+        let first = carryover_format::main_thread(&turns, None)
+            .into_iter()
+            .find(|t| {
+                matches!(
+                    t.role,
+                    carryover_format::Role::User | carryover_format::Role::Assistant
+                )
+            })
+            .unwrap()
+            .id
+            .clone();
+        assert!(
+            sent.contains(&format!("- {FACT} [{APPROVED}/{first}]")),
+            "{sent}"
+        );
+    } else {
+        assert!(!sent.contains("## Facts"));
+    }
     let hex: String = Sha256::digest(sent.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))

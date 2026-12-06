@@ -31,6 +31,8 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 | Secrets in an export | Export redaction uses every pattern. A second scan of the rendered pack must find nothing, or the export is blocked (fail closed). Any render error also blocks. |
 | Provider gets the export | Only approved text leaves. Every create, approve, block, send, paste and expiry goes into the audit log, with the sha256 and byte count of the text. |
 | Hostile transcript text | The UI escapes all session text. CSP `default-src 'none'; style-src 'self'` blocks scripts and inline styles. |
+| Session text sent off the Mac by facts | The Ollama client is the only network code. It is plain `std::net` HTTP to `127.0.0.1` or `::1` only (no DNS, no TLS, no proxy, no redirects, `OLLAMA_HOST` ignored), and it checks that the peer is loopback. Ollama cloud models are refused by name and when `/api/show` reports a remote model. |
+| Prompt injection in session text | Session text goes only to the local model. The model's reply must match the fact schema and cite a turn of the chunk it saw. The worst case is a wrong fact. Facts leave only inside an approved, redacted export, and you see them in the preview. |
 | Supply chain | `deny.toml` bans HTTP clients and allows `hyper` only under `axum` and `hyper-util`. `#![forbid(unsafe_code)]` in every crate. `Cargo.lock` is committed and builds use `--locked`. |
 
 ## Limits

@@ -351,3 +351,89 @@ fn pack_checks_ids_before_starting() {
         .failure()
         .stderr(predicate::str::contains("not a session id"));
 }
+
+fn dead_url() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", l.local_addr().unwrap())
+}
+
+fn write_config(e: &Env, body: &str) {
+    std::fs::create_dir_all(&e.home).unwrap();
+    std::fs::write(e.home.join("config.toml"), body).unwrap();
+}
+
+fn pending_count(e: &Env) -> usize {
+    carryover_store::Store::open(&e.home)
+        .unwrap()
+        .facts_pending()
+        .unwrap()
+        .len()
+}
+
+#[test]
+fn facts_without_model_exits_2() {
+    let e = env();
+    cmd(&e, &["facts"])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains("No model set."));
+}
+
+#[test]
+fn facts_refuses_cloud_model() {
+    let e = env();
+    cmd(&e, &["facts", "--model", "minimax-m3:cloud"])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains("is an Ollama cloud model"));
+}
+
+#[test]
+fn facts_with_ollama_down_keeps_pending() {
+    let e = env();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let before = pending_count(&e);
+    assert!(before > 0);
+    write_config(&e, &format!("[facts]\nurl = \"{}\"\n", dead_url()));
+    cmd(&e, &["facts", "--model", "llama-test:3b"])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains("Facts stay pending"));
+    assert_eq!(pending_count(&e), before);
+}
+
+#[test]
+fn facts_quiet_always_exits_0() {
+    let e = env();
+    cmd(&e, &["facts", "--quiet"]).assert().success().stdout("");
+}
+
+#[test]
+fn facts_end_to_end_with_fake_ollama() {
+    use carryover_facts::testing::FakeOllama;
+    let e = env();
+    cmd(&e, &["pull", "--session", B]).assert().success();
+    let fact = r#"{"facts":[{"text":"Prefers synthetic test data","kind":"preference","turn":"t1","supersedes":null}]}"#;
+    let f = FakeOllama::start(vec![
+        ("/api/version", 200, r#"{"version":"0.40.18"}"#.into()),
+        ("/api/show", 200, r#"{"details":{}}"#.into()),
+        ("/api/chat", 200, FakeOllama::chat_reply(fact)),
+    ]);
+    write_config(
+        &e,
+        &format!("[facts]\nurl = \"{}\"\nmodel = \"llama-test:3b\"\n", f.url),
+    );
+    cmd(&e, &["facts"])
+        .env("OLLAMA_HOST", "http://192.168.1.5:11434")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "facts: 1 done, 1 added, 0 superseded, 0 still pending",
+        ));
+    assert_eq!(f.requests.lock().unwrap().len(), 3);
+    let lines = std::fs::read_to_string(e.home.join("facts.jsonl")).unwrap();
+    assert_eq!(lines.lines().count(), 1);
+    let log = std::fs::read_to_string(e.home.join("logs/carryover.log")).unwrap();
+    assert!(log.contains("facts_run"), "{log}");
+    assert!(!log.contains("synthetic test data"), "{log}");
+}
