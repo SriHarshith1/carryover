@@ -64,3 +64,25 @@ fn clear_later_clears_only_unchanged() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(clip.get().unwrap(), "something the user copied");
 }
+
+#[tokio::test]
+async fn shutdown_clears_pending_pack() {
+    let u = ui();
+    let form = format!("csrf={CSRF}&sessions=cc%3Aaaa");
+    let hash = seen_hash(&post(&u, "/export/preview", &form).await.body);
+    post(&u, "/export/copy", &format!("{form}&seen_hash={hash}")).await;
+    assert!(u.state.clipboard.get().unwrap().contains("zebra one"));
+    carryover_ui::clear_pending(&u.state);
+    assert_eq!(u.state.clipboard.get().unwrap(), "", "pack cleared at exit");
+}
+
+#[tokio::test]
+async fn shutdown_keeps_other_clipboard_text() {
+    let u = ui();
+    let form = format!("csrf={CSRF}&sessions=cc%3Aaaa");
+    let hash = seen_hash(&post(&u, "/export/preview", &form).await.body);
+    post(&u, "/export/copy", &format!("{form}&seen_hash={hash}")).await;
+    u.state.clipboard.set("user copied this").unwrap();
+    carryover_ui::clear_pending(&u.state);
+    assert_eq!(u.state.clipboard.get().unwrap(), "user copied this");
+}

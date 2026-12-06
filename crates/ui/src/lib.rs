@@ -28,6 +28,7 @@ pub struct AppState {
     pub token: String,
     pub csrf: String,
     pub clipboard: Arc<dyn clipboard::Clipboard>,
+    pub clears: Arc<clipboard::PendingClears>,
 }
 
 impl AppState {
@@ -39,6 +40,7 @@ impl AppState {
             token: carryover_gate::random_hex(32)?,
             csrf: carryover_gate::random_hex(32)?,
             clipboard: Arc::new(clipboard::Pbcopy),
+            clears: Arc::default(),
         })
     }
 
@@ -50,6 +52,7 @@ impl AppState {
             token: token.into(),
             csrf: csrf.into(),
             clipboard: Arc::new(clipboard::FakeClipboard::default()),
+            clears: Arc::default(),
         }
     }
 }
@@ -147,6 +150,31 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Clear the clipboard now if it still holds a pack from this run. Runs at
+/// shutdown, so a pack never outlives the UI process.
+pub fn clear_pending(state: &AppState) {
+    state.clears.flush(state.clipboard.as_ref());
+}
+
+/// Ctrl-C, SIGTERM or SIGHUP (terminal window closed).
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let term = signal(SignalKind::terminate());
+    let hup = signal(SignalKind::hangup());
+    match (term, hup) {
+        (Ok(mut term), Ok(mut hup)) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+                _ = hup.recv() => {}
+            }
+        }
+        _ => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
 /// The UI only ever listens on loopback.
 pub fn bind_addr(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, port))
@@ -217,12 +245,12 @@ pub async fn run(home: PathBuf, port: u16, open_browser: bool, path: &str) -> an
     if open_browser {
         open_url(&url);
     }
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let served = axum::serve(listener, router(state.clone()))
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+    clear_pending(&state);
     let _ = std::fs::remove_file(home.join("ui.json"));
+    served?;
     Ok(())
 }
 

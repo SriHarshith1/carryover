@@ -68,6 +68,7 @@ pub async fn copy(State(state): Shared, Form(f): Form<PackForm>) -> Response {
         return forbidden_csrf();
     }
     let clip = state.clipboard.clone();
+    let clears = state.clears.clone();
     with_store(&state.clone(), move |st| {
         let res = f.ids().map_err(|m| m.to_string()).and_then(|ids| {
             Gate::new(st, Redactor::builtin())
@@ -77,6 +78,7 @@ pub async fn copy(State(state): Shared, Form(f): Form<PackForm>) -> Response {
         let body = match res {
             Ok(p) => match clip.set(&p.text) {
                 Ok(()) => {
+                    clears.add(crate::clipboard::hash(&p.text));
                     crate::clipboard::clear_later(
                         clip.clone(),
                         crate::clipboard::hash(&p.text),

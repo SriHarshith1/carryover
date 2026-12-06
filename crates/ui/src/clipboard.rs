@@ -72,3 +72,27 @@ pub fn clear_later(clip: Arc<dyn Clipboard>, text_hash: String, after: Duration)
         }
     });
 }
+
+/// Hashes of packs that this run put on the clipboard. Shutdown clears the
+/// clipboard if it still holds one of them.
+#[derive(Default)]
+pub struct PendingClears(Mutex<Vec<String>>);
+
+impl PendingClears {
+    pub fn add(&self, text_hash: String) {
+        if let Ok(mut v) = self.0.lock() {
+            v.push(text_hash);
+        }
+    }
+
+    /// Empty the clipboard now if it holds a pack from this run.
+    pub fn flush(&self, clip: &dyn Clipboard) {
+        let hashes = match self.0.lock() {
+            Ok(mut v) => std::mem::take(&mut *v),
+            Err(_) => return,
+        };
+        if clip.get().is_ok_and(|t| hashes.contains(&hash(&t))) {
+            let _ = clip.set("");
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 Carryover copies your Claude Code sessions into a local store. It cleans the text and keeps it searchable. You can use it to move your own history between assistants.
 
-Carryover makes no network calls. Text leaves your Mac only when you approve it: at most 3 sessions, in the local UI, after you see the exact text.
+Carryover makes no network calls. Through Carryover, text leaves your Mac only when you approve it: at most 3 sessions, in the local UI, after you see the exact text. An assistant with file or shell access can still read `~/.carryover` itself. Block that folder in the assistant (see [docs/threat-model.md](docs/threat-model.md#limits)).
 
 ## Install
 

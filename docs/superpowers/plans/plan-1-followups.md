@@ -7,6 +7,7 @@ Plan 2 fixed the other items in this list (phone and private key redaction, `pri
 - `rewrite_index` runs after every upsert (O(N^2) on the first pull). Add a batch API.
 
 ## Plan 4 (hardening)
+- UI cookie is sent to every 127.0.0.1 port (final review of Plan 2, I1). Serve the UI on a per-run `<random>.localhost` host and accept only that Host. Check Safari first.
 - chmod 000 tests fail as root (the no-network job with `unshare -r` gives uid 0).
 - Session file is written before the DB transaction. A failed tx self-heals on the next pull.
 - Manifest is created in `open()` without the lock (first-open race).

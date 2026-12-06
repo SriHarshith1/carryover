@@ -11,7 +11,7 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 ## From whom
 
 1. **Web pages in your browser.** A page can try to send requests to the local UI (CSRF), point its own host name at 127.0.0.1 (DNS rebinding), or show the UI in a frame (clickjacking).
-2. **Other local processes and users** on the same Mac.
+2. **Other local users** on the same Mac, and processes that run as them.
 3. **An MCP client or a prompt-injected model** that asks for more context than it should.
 4. **The provider that gets an export.**
 5. **Hostile text inside a transcript.** A session can contain HTML or script.
@@ -25,13 +25,19 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 | DNS rebinding | The UI refuses any `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. It binds to 127.0.0.1 only. |
 | Clickjacking | `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'`. |
 | Stolen UI link | The start token in `?t=` is random per run. It turns into a cookie, and the UI redirects to a URL without it. Tokens are compared in constant time. |
-| Other local processes | The store folder is `0700`. `ui.json` (port and token) is `0600`. MCP runs over stdio only and opens no port. |
+| Other local users | The store folder is `0700`. `ui.json` (port and token) is `0600`. MCP runs over stdio only and opens no port. |
 | MCP client asks for too much | A request only creates a pending entry. Nothing leaves until you approve it in the UI. Limits: 3 sessions per export, 500 characters for the query and the reason, 5 pending requests per client, 200,000 characters per pack. Requests and approved content expire after 10 minutes. The MCP answer never lists session IDs before approval. |
 | Text differs from what you saw | The approve form carries the preview hash. Approval fails if the pack changed after the preview, so the sent text is the previewed text, byte for byte. |
 | Secrets in an export | Export redaction uses every pattern. A second scan of the rendered pack must find nothing, or the export is blocked (fail closed). Any render error also blocks. |
 | Provider gets the export | Only approved text leaves. Every create, approve, block, send, paste and expiry goes into the audit log, with the sha256 and byte count of the text. |
 | Hostile transcript text | The UI escapes all session text. CSP `default-src 'none'; style-src 'self'` blocks scripts and inline styles. |
 | Supply chain | `deny.toml` bans HTTP clients and allows `hyper` only under `axum` and `hyper-util`. `#![forbid(unsafe_code)]` in every crate. `Cargo.lock` is committed and builds use `--locked`. |
+
+## Limits
+
+- **Processes that run as you can read the store.** `0700` and `0600` stop other users only. An assistant with file or shell tools (Claude Code and Gemini CLI have them) can read `~/.carryover` directly. This skips the gate and writes no audit line. It can also read the UI token in `ui.json` and approve its own request. The gate controls the MCP channel only. To close this path, block `~/.carryover` in the assistant. In Claude Code, add deny rules such as `Read(~/.carryover/**)` and deny Bash commands that touch that folder. In Gemini CLI, use its sandbox.
+- **The UI cookie is sent to every port on 127.0.0.1.** Browsers do not separate cookies by port. While the UI is open, a hostile server on another loopback port can make your browser send it the `carryover_auth` cookie, and then use the UI as you. That server needs a process on your Mac that listens on loopback. A later version serves the UI on a per-run `*.localhost` host to close this.
+- **The clipboard.** A paste pack is cleared after 2 minutes, or when the UI stops (Ctrl-C, SIGTERM, SIGHUP), if the clipboard still holds it. A kill with SIGKILL leaves it.
 
 ## Out of scope
 
