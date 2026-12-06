@@ -7,9 +7,8 @@ use carryover_format::{
     check_version,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use fd_lock::RwLock;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -104,46 +103,32 @@ impl Store {
         self
     }
 
-    fn lock_file(&self) -> Result<RwLock<File>, StoreError> {
+    /// Take the exclusive `.lock`. The returned file holds the lock until it is dropped.
+    /// With a timeout, poll every 50 ms and give up only after the deadline has passed.
+    fn acquire(&self) -> Result<File, StoreError> {
         let f = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.root.join(".lock"))?;
-        Ok(RwLock::new(f))
-    }
-
-    fn acquire<'a>(
-        &self,
-        lock: &'a mut RwLock<File>,
-    ) -> Result<fd_lock::RwLockWriteGuard<'a, File>, StoreError> {
         let Some(limit) = self.lock_timeout else {
-            return Ok(lock.write()?);
+            f.lock()?;
+            return Ok(f);
         };
         let start = Instant::now();
-        // The borrow checker rejects returning a guard from inside a retry loop,
-        // so poll with a probe first, then take the real guard.
         loop {
-            match lock.try_write() {
-                Ok(g) => {
-                    drop(g);
-                    break;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            match f.try_lock() {
+                Ok(()) => return Ok(f),
+                Err(TryLockError::WouldBlock) => {
                     if start.elapsed() >= limit {
                         return Err(StoreError::LockTimeout);
                     }
                     std::thread::sleep(LOCK_POLL);
                 }
-                Err(e) => return Err(e.into()),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
             }
         }
-        // A lost race between the probe and this call counts as a timeout.
-        lock.try_write().map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock => StoreError::LockTimeout,
-            _ => e.into(),
-        })
     }
 
     fn session_path(&self, id: &SessionId) -> PathBuf {
@@ -153,8 +138,7 @@ impl Store {
     }
 
     pub fn upsert_session(&mut self, s: &Session, turns: &[Turn]) -> Result<Upsert, StoreError> {
-        let mut lock = self.lock_file()?;
-        let _guard = self.acquire(&mut lock)?;
+        let _guard = self.acquire()?;
         let old: Option<String> = self
             .db
             .query_row(
@@ -276,8 +260,7 @@ impl Store {
         present: &[SessionId],
         app: &str,
     ) -> Result<u32, StoreError> {
-        let mut lock = self.lock_file()?;
-        let _guard = self.acquire(&mut lock)?;
+        let _guard = self.acquire()?;
         let all = self.list_sessions()?;
         let tx = self.db.transaction()?;
         let mut n = 0;
@@ -317,8 +300,7 @@ impl Store {
         path: &str,
         at: DateTime<Utc>,
     ) -> Result<(), StoreError> {
-        let mut lock = self.lock_file()?;
-        let _guard = self.acquire(&mut lock)?;
+        let _guard = self.acquire()?;
         let mp = self.root.join("manifest.json");
         let mut m: Manifest = serde_json::from_slice(&fs::read(&mp)?)?;
         match m

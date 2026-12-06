@@ -306,3 +306,30 @@ fn lock_timeout_returns_error() {
     assert!(matches!(r, Err(StoreError::LockTimeout)));
     assert!(start.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn lock_timeout_waits_for_release() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    let _first = Store::open(&root).unwrap();
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".lock"))
+        .unwrap();
+    let holder = std::thread::spawn(move || {
+        let mut lock = fd_lock::RwLock::new(f);
+        let guard = lock.write().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        drop(guard);
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    let mut st = Store::open(&root)
+        .unwrap()
+        .with_lock_timeout(Duration::from_millis(1000));
+    let s = sess("a", "h", 1, 0);
+    assert_eq!(st.upsert_session(&s, &[]).unwrap(), Upsert::Written);
+    holder.join().unwrap();
+}
