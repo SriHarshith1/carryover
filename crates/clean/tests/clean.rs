@@ -113,6 +113,20 @@ fn secret_in_user_text_is_redacted() {
 }
 
 #[test]
+fn secret_in_title_folder_and_branch_is_redacted() {
+    let mut raw = raw_of(BASIC);
+    raw.title = Some("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123".to_string());
+    for r in raw.records.iter_mut() {
+        r.cwd = Some("/tmp/sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123".to_string());
+        r.git_branch = Some("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123".to_string());
+    }
+    let (s, _) = run(&raw);
+    assert_eq!(s.title.as_deref(), Some("key [REDACTED:api_key]"));
+    assert_eq!(s.folder.as_deref(), Some("/tmp/[REDACTED:api_key]"));
+    assert_eq!(s.git_branch.as_deref(), Some("[REDACTED:api_key]"));
+}
+
+#[test]
 fn session_meta() {
     let raw = raw_of(BASIC);
     let (s, turns) = run(&raw);

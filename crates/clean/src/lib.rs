@@ -225,14 +225,19 @@ pub fn clean(
     } else {
         SessionStatus::Ok
     };
+    let red = |t: &str| redactor.redact(t, KindSet::Secrets).0;
     let session = Session {
         id: sid,
         app: "claude-code".to_string(),
-        title: raw.title.clone(),
+        title: raw.title.as_deref().map(red),
         started,
         ended,
-        folder: raw.records.iter().find_map(|r| r.cwd.clone()),
-        git_branch: raw.records.iter().find_map(|r| r.git_branch.clone()),
+        folder: raw.records.iter().find_map(|r| r.cwd.as_deref()).map(red),
+        git_branch: raw
+            .records
+            .iter()
+            .find_map(|r| r.git_branch.as_deref())
+            .map(red),
         models,
         turns: turns.len() as u32,
         private: false,

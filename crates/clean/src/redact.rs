@@ -59,12 +59,12 @@ pub struct Redactor {
 impl Redactor {
     pub fn builtin() -> Redactor {
         let table = [
-            (RedactKind::ApiKey, r"sk-[A-Za-z0-9_-]{20,}"),
-            (RedactKind::GithubToken, r"gh[pousr]_[A-Za-z0-9]{36}"),
-            (RedactKind::AwsKey, r"AKIA[0-9A-Z]{16}"),
+            (RedactKind::ApiKey, r"\bsk-[A-Za-z0-9_-]{20,}"),
+            (RedactKind::GithubToken, r"\bgh[pousr]_[A-Za-z0-9]{36}\b"),
+            (RedactKind::AwsKey, r"\bAKIA[0-9A-Z]{16}\b"),
             (
                 RedactKind::Jwt,
-                r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+                r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
             ),
             (
                 RedactKind::PrivateKey,

@@ -45,6 +45,9 @@ fn does_not_redact_normal_text() {
         "port 127.0.0.1:8080",
         "uuid c9c635f8-da12-4ed7-bd23-d5e628678188",
         "call +1 later",
+        "deploy disk-utilization-monitoring-service now",
+        "the risk-assessment-framework-v2 doc",
+        "branch task-management-dashboard-app",
     ] {
         let (out, hits) = r.redact(input, KindSet::All);
         assert_eq!(out, input);
