@@ -54,7 +54,13 @@ fn pull_checked(
     deadline: Option<Instant>,
 ) -> Result<(Upsert, bool)> {
     let raw = adapter.read(s)?;
-    let (session, turns) = clean(&raw, adapter.prefix(), &s.hash, &Redactor::builtin());
+    let (session, turns) = clean(
+        &raw,
+        adapter.app(),
+        adapter.prefix(),
+        &s.hash,
+        &Redactor::builtin(),
+    );
     if deadline.is_some_and(|d| Instant::now() >= d) {
         return Err(DeadlineExceeded.into());
     }

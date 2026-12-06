@@ -1,4 +1,4 @@
-use carryover_clean::{KindSet, Redactor};
+use carryover_clean::{KindSet, RedactKind, Redactor};
 
 #[test]
 fn redacts_secrets() {
@@ -48,6 +48,11 @@ fn does_not_redact_normal_text() {
         "deploy disk-utilization-monitoring-service now",
         "the risk-assessment-framework-v2 doc",
         "branch task-management-dashboard-app",
+        "v1.2.3",
+        "2026-12-06",
+        "+5 points",
+        "port 8080",
+        "+3 tests passed",
     ] {
         let (out, hits) = r.redact(input, KindSet::All);
         assert_eq!(out, input);
@@ -75,4 +80,31 @@ fn overlaps_are_not_double_redacted() {
     );
     assert_eq!(hits.len(), 1);
     assert_eq!(out.matches("[REDACTED").count(), 1);
+}
+
+#[test]
+fn redacts_phone_formats() {
+    let r = Redactor::builtin();
+    for input in [
+        "+91 98765 43210",
+        "+91-98765-43210",
+        "+919876543210",
+        "+1 415 555 0199",
+        "+44 20 7946 0958",
+    ] {
+        let (out, hits) = r.redact(&format!("call {input} now"), KindSet::All);
+        assert_eq!(out, "call [REDACTED:phone] now", "{input}");
+        assert_eq!(hits.len(), 1, "{input}");
+    }
+}
+
+#[test]
+fn private_key_without_end_is_redacted() {
+    let t = "key:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQUJDREVGR0hJSktMTU5PUA==\n";
+    let (out, hits) = Redactor::builtin().redact(t, KindSet::Secrets);
+    assert!(
+        !out.contains("b3BlbnNz") && !out.contains("QUJDREVG"),
+        "{out}"
+    );
+    assert_eq!(hits[0].kind, RedactKind::PrivateKey);
 }
