@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 use crate::log::log_event;
 use crate::pull::{DeadlineExceeded, pull_one_by};
 
-/// Whole-run budget. The caller allows 2 s.
-const BUDGET: Duration = Duration::from_millis(1800);
+/// Whole-run budget. The caller allows 2 s; the other 0.5 s covers
+/// process start, exit and a loaded machine.
+const BUDGET: Duration = Duration::from_millis(1500);
 const MAX_STDIN: u64 = 1 << 20;
 const COMMAND_TAIL: &str = " hook stop";
 
