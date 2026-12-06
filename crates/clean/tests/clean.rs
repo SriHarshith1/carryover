@@ -169,3 +169,108 @@ fn long_tool_arg_is_cut() {
     assert!(t.text.ends_with("…`"), "{}", t.text);
     assert!(t.text.chars().count() < 120);
 }
+
+#[test]
+fn text_and_tool_use_in_separate_records_chain_without_fork() {
+    use carryover_adapters::{RawKind, RawPart, RawRecord};
+    use carryover_format::main_thread;
+    use std::collections::HashMap;
+
+    let ts = |s: i64| chrono::DateTime::from_timestamp(1_700_000_000 + s, 0).unwrap();
+    let rec = |uuid: &str, parent: Option<&str>, kind, mid: Option<&str>, parts, s| RawRecord {
+        uuid: uuid.into(),
+        parent: parent.map(String::from),
+        ts: ts(s),
+        kind,
+        message_id: mid.map(String::from),
+        model: Some("m".into()),
+        cwd: None,
+        git_branch: None,
+        sidechain: false,
+        parts,
+    };
+    let records = vec![
+        rec(
+            "U",
+            None,
+            RawKind::User,
+            None,
+            vec![RawPart::Text("hi".into())],
+            0,
+        ),
+        rec(
+            "A",
+            Some("U"),
+            RawKind::Assistant,
+            Some("msg1"),
+            vec![RawPart::Text("looking".into())],
+            1,
+        ),
+        rec(
+            "B",
+            Some("A"),
+            RawKind::Assistant,
+            Some("msg1"),
+            vec![RawPart::ToolUse {
+                name: "Bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+            }],
+            2,
+        ),
+        rec(
+            "C",
+            Some("B"),
+            RawKind::User,
+            None,
+            vec![RawPart::ToolResult {
+                is_error: false,
+                text: "ok".into(),
+            }],
+            3,
+        ),
+        rec(
+            "D",
+            Some("C"),
+            RawKind::Assistant,
+            Some("msg2"),
+            vec![RawPart::Text("done".into())],
+            4,
+        ),
+    ];
+    let parents: HashMap<String, Option<String>> = records
+        .iter()
+        .map(|r| (r.uuid.clone(), r.parent.clone()))
+        .collect();
+    let raw = RawSession {
+        source_id: "s".into(),
+        records,
+        parents,
+        title: None,
+        leaf: Some("D".into()),
+        total_lines: 5,
+        bad_lines: 0,
+        unknown_types: 0,
+    };
+    let (s, turns) = run(&raw);
+    let get = |id: &str| turns.iter().find(|t| t.id == id).unwrap();
+    // summary id: record B's uuid
+    assert_eq!(get("B").role, Role::ToolSummary);
+    assert_eq!(get("B").parent.as_deref(), Some("A"));
+    assert_eq!(get("D").parent.as_deref(), Some("B"));
+    assert_eq!(s.leaf.as_deref(), Some("D"));
+    let ids: Vec<_> = main_thread(&turns, s.leaf.as_deref())
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect();
+    assert_eq!(ids, ["U", "A", "B", "D"]);
+    // no fork: every turn has at most one child
+    for t in &turns {
+        assert!(
+            turns
+                .iter()
+                .filter(|c| c.parent.as_deref() == Some(&t.id))
+                .count()
+                <= 1
+        );
+    }
+}

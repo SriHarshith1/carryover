@@ -106,20 +106,27 @@ pub fn clean(
                     })
                     .collect();
                 let only = uses.len() == 1;
+                let mut last_summary: Option<String> = None;
                 for (n, (name, input)) in uses.into_iter().enumerate() {
                     let id = fresh(&mut used, &r.uuid, n, only);
+                    // Only the first record of a message hangs under its text turn.
+                    // Later records walk up, so they chain under earlier summaries.
                     let parent = match asst_of.get(&k) {
-                        Some(a) => ParentSrc::Fixed(a.clone()),
-                        None => walk(),
+                        Some(a) if first_of[&k] == i => ParentSrc::Fixed(a.clone()),
+                        _ => walk(),
                     };
                     let text = summary::tool_use(name, input, redactor);
                     drafts.push(mk(id.clone(), parent, Role::ToolSummary, r, text));
-                    made.push(id);
+                    made.push(id.clone());
+                    last_summary = Some(id);
                 }
-                if let Some(a) = asst_of.get(&k) {
+                // A record that made tool summaries stands for its last summary, so
+                // the tool result and the next turn hang under it. Other records
+                // of a text message stand for the assistant turn.
+                if let Some(sum) = &last_summary {
+                    rep.insert(r.uuid.clone(), sum.clone());
+                } else if let Some(a) = asst_of.get(&k) {
                     rep.insert(r.uuid.clone(), a.clone());
-                } else if let Some(last) = made.last() {
-                    rep.insert(r.uuid.clone(), last.clone());
                 }
             }
             RawKind::User => {
