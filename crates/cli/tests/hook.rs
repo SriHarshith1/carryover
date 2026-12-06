@@ -248,7 +248,10 @@ fn install_without_write_changes_nothing() {
     let v: Value = serde_json::from_slice(&out).unwrap();
     let c = stop_cmds(&v);
     assert_eq!(c.len(), 1);
-    assert!(c[0].ends_with("carryover hook stop"), "{c:?}");
+    assert!(
+        c[0].starts_with('\'') && c[0].ends_with("carryover' hook stop"),
+        "{c:?}"
+    );
     assert!(v.get("model").is_none());
     assert_eq!(std::fs::read_to_string(&e.settings).unwrap(), orig);
     assert!(
@@ -341,4 +344,64 @@ fn install_write_follows_symlink() {
     assert_eq!(v["model"], "x");
     assert_eq!(stop_cmds(&v).len(), 1);
     assert!(real_dir.join("settings.json.carryover-backup").is_file());
+}
+
+#[test]
+fn install_from_path_with_space_quotes_command_and_is_idempotent() {
+    let e = env();
+    let dir = e._tmp.path().join("a b");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("carryover");
+    std::fs::copy(assert_cmd::cargo::cargo_bin("carryover"), &exe).unwrap();
+    let run = || {
+        std::process::Command::new(&exe)
+            .args(["hook", "install", "--write"])
+            .env("CARRYOVER_CLAUDE_SETTINGS", &e.settings)
+            .output()
+            .unwrap()
+    };
+    assert!(run().status.success());
+    assert!(run().status.success());
+    let v: Value = serde_json::from_slice(&std::fs::read(&e.settings).unwrap()).unwrap();
+    let c = stop_cmds(&v);
+    assert_eq!(c.len(), 1, "{c:?}");
+    let real = exe.canonicalize().unwrap();
+    assert_eq!(c[0], format!("'{}' hook stop", real.display()));
+}
+
+#[test]
+fn merge_recognises_old_unquoted_and_new_quoted_entries() {
+    let old = merge_stop_hook(json!({}), "/x y/carryover hook stop");
+    let again = merge_stop_hook(old.clone(), "'/x y/carryover' hook stop");
+    assert_eq!(old, again);
+    let quoted = merge_stop_hook(json!({}), "'/x y/carryover' hook stop");
+    let again = merge_stop_hook(quoted.clone(), "/x y/carryover hook stop");
+    assert_eq!(quoted, again);
+    let other = merge_stop_hook(json!({}), "'/x y/other-tool' hook stop");
+    assert_eq!(
+        stop_cmds(&merge_stop_hook(other, "'/b/carryover' hook stop")).len(),
+        2
+    );
+}
+
+#[test]
+fn clap_error_in_hook_stop_exits_zero() {
+    let e = env();
+    cmd(&e, &["hook", "stop", "--bogus-flag"])
+        .assert()
+        .code(0)
+        .stdout("");
+    cmd(&e, &["bogus-subcommand"]).assert().code(1);
+}
+
+#[test]
+fn backup_keeps_the_settings_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    std::fs::write(&e.settings, r#"{"env":{"K":"v"}}"#).unwrap();
+    std::fs::set_permissions(&e.settings, std::fs::Permissions::from_mode(0o600)).unwrap();
+    cmd(&e, &["hook", "install", "--write"]).assert().success();
+    let bak = e.settings.with_file_name("settings.json.carryover-backup");
+    let mode = std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
 }

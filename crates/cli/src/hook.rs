@@ -17,15 +17,31 @@ use crate::pull::{DeadlineExceeded, pull_one_by};
 /// Whole-run budget. The caller allows 2 s.
 const BUDGET: Duration = Duration::from_millis(1800);
 const MAX_STDIN: u64 = 1 << 20;
-const COMMAND_SUFFIX: &str = "carryover hook stop";
+const COMMAND_TAIL: &str = " hook stop";
 
 /// The `hooks.Stop` group that runs `command`.
 fn stop_group(command: &str) -> Value {
     json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
 }
 
+/// True for `<exe> hook stop` where `<exe>` is named `carryover`, quoted or not.
+fn is_our_command(c: &str) -> bool {
+    let Some(prog) = c.trim().strip_suffix(COMMAND_TAIL) else {
+        return false;
+    };
+    Path::new(prog.trim_matches('\''))
+        .file_name()
+        .is_some_and(|n| n == "carryover")
+}
+
+/// Single-quote `s` for a POSIX shell.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Add the carryover Stop hook to `settings`. Keeps every other key and hook.
-/// Adds nothing when a Stop hook command already ends with `carryover hook stop`.
+/// Adds nothing when a Stop hook command already runs `carryover hook stop`
+/// (quoted or not).
 pub fn merge_stop_hook(mut settings: Value, command: &str) -> Value {
     if !settings.is_object() {
         settings = json!({});
@@ -46,11 +62,8 @@ pub fn merge_stop_hook(mut settings: Value, command: &str) -> Value {
     let groups = stop.as_array_mut().expect("array");
     let present = groups.iter().any(|g| {
         g["hooks"].as_array().is_some_and(|hs| {
-            hs.iter().any(|h| {
-                h["command"]
-                    .as_str()
-                    .is_some_and(|c| c.ends_with(COMMAND_SUFFIX))
-            })
+            hs.iter()
+                .any(|h| h["command"].as_str().is_some_and(is_our_command))
         })
     });
     if !present {
@@ -153,7 +166,10 @@ fn settings_path() -> PathBuf {
 
 fn hook_command() -> Result<String> {
     let exe = std::env::current_exe()?.canonicalize()?;
-    Ok(format!("{} hook stop", exe.display()))
+    Ok(format!(
+        "{}{COMMAND_TAIL}",
+        shell_quote(&exe.to_string_lossy())
+    ))
 }
 
 fn shape_ok(v: &Value) -> bool {
@@ -207,7 +223,17 @@ pub fn install(write: bool) -> Result<String> {
         let backup = path.with_file_name(name);
         // Keep the first original: never overwrite an existing backup.
         if !backup.exists() {
-            std::fs::write(backup, bytes)?;
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            // Private from the first byte, then the same mode as the original.
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&backup)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            std::fs::set_permissions(&backup, std::fs::metadata(&path)?.permissions())?;
         }
     }
     let mut body = serde_json::to_vec_pretty(&merged)?;

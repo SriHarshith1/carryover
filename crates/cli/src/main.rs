@@ -62,7 +62,19 @@ enum HookCmd {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            // Claude Code reads exit code 2 from a Stop hook as "block". A hook
+            // entry can outlive a CLI change, so the hook never exits non-zero.
+            let args: Vec<String> = std::env::args().skip(1).take(2).collect();
+            if args == ["hook", "stop"] {
+                std::process::exit(0);
+            }
+            let _ = e.print();
+            std::process::exit(if e.use_stderr() { 1 } else { 0 });
+        }
+    };
     if let Cmd::Hook { action } = &cli.command {
         match action {
             HookCmd::Stop => carryover_cli::hook::run_stop(),
