@@ -11,7 +11,7 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde", "clock"] }
 thiserror = "2.0.21"
 sha2 = "0.11.3"
 regex = "1.13.2"
@@ -19,7 +19,7 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 tempfile = "3.27.0"
 fd-lock = "4.0.4"
 clap = { version = "4.6.10", features = ["derive"] }
-schemars = "1.2.3"
+schemars = { version = "1.2.3", features = ["chrono04"] }
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
