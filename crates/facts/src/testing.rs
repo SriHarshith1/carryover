@@ -79,3 +79,54 @@ fn read_request(s: &mut std::net::TcpStream) -> (String, String) {
     }
     (path, String::from_utf8_lossy(&body).to_string())
 }
+
+/// An `LlmClient` that plays a script. `check` fails once with `check_err`
+/// if it is set; `complete` pops the next scripted result.
+pub struct ScriptedLlm {
+    check_err: Mutex<Option<crate::LlmError>>,
+    replies: Mutex<std::collections::VecDeque<Result<String, crate::LlmError>>>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl ScriptedLlm {
+    pub fn new(replies: Vec<Result<String, crate::LlmError>>) -> ScriptedLlm {
+        ScriptedLlm {
+            check_err: Mutex::new(None),
+            replies: Mutex::new(replies.into()),
+            calls: Default::default(),
+        }
+    }
+
+    pub fn ok(replies: &[&str]) -> ScriptedLlm {
+        ScriptedLlm::new(replies.iter().map(|r| Ok(r.to_string())).collect())
+    }
+
+    pub fn down(err: crate::LlmError) -> ScriptedLlm {
+        let s = ScriptedLlm::new(vec![]);
+        *s.check_err.lock().expect("lock") = Some(err);
+        s
+    }
+
+    /// Number of `complete` calls so far.
+    pub fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl crate::LlmClient for ScriptedLlm {
+    fn check(&self) -> Result<(), crate::LlmError> {
+        match self.check_err.lock().expect("lock").take() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    fn complete(&self, _p: &crate::Prompt) -> Result<String, crate::LlmError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.replies
+            .lock()
+            .expect("lock")
+            .pop_front()
+            .unwrap_or(Err(crate::LlmError::Protocol("script_empty")))
+    }
+}

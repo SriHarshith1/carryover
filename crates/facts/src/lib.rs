@@ -2,6 +2,7 @@
 //! Facts from stored sessions, through a local Ollama model only.
 
 pub mod config;
+pub mod extract;
 pub mod http;
 pub mod llm;
 #[cfg(feature = "test-support")]
