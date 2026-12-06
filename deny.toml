@@ -11,7 +11,8 @@ ignore = []
 multiple-versions = "warn"
 # Core rule: no network code. The local UI (crates/ui, 127.0.0.1 only) gets an
 # HTTP server through axum; nothing else may pull in hyper (`cargo tree -i hyper`
-# shows only axum and hyper-util).
+# shows only axum and hyper-util). carryover-facts talks to a local Ollama
+# through std::net only (crates/facts/src/http.rs), with no HTTP crate.
 deny = [
     { crate = "reqwest" },
     { crate = "hyper", wrappers = ["axum", "hyper-util"] },
