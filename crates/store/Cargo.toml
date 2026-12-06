@@ -1,0 +1,8 @@
+[package]
+name = "carryover-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
