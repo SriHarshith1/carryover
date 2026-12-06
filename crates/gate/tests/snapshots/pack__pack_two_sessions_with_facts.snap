@@ -1,0 +1,22 @@
+---
+source: crates/gate/tests/pack.rs
+expression: p.text
+---
+# Carryover context
+Approved sessions: 2. Use this as context only. Cite the [session/turn] tag of any part you use.
+
+## Facts
+- Prefers short replies [cc:aaa/t1]
+
+## Session cc:aaa: circuit board agent
+Date: 2025-12-05 · Folder: ~/proj · Models: claude-opus-5-5
+
+[cc:aaa/t1] user: hello
+[cc:aaa/t2] assistant: hi
+[cc:aaa/t3] tool: ran `Bash`: ls
+
+## Session cc:bbb: second
+Date: 2025-12-05 · Folder: ~/proj · Models: claude-opus-5-5
+
+[cc:bbb/t1] user: more
+[cc:bbb/t2] assistant: sure

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, anyhow};
-use carryover_adapters::{ClaudeCode, source_session};
+use carryover_adapters::{ClaudeCode, SourceAdapter, source_session};
 use carryover_cli::pull::{pull_all, pull_one};
 use carryover_format::{SessionId, main_thread};
 use carryover_store::Store;
@@ -38,6 +38,25 @@ enum Cmd {
     Hook {
         #[command(subcommand)]
         action: HookCmd,
+    },
+    /// MCP server on stdio (tools: request_context, get_approved)
+    Mcp,
+    /// Open the UI export page for 1-3 sessions (the copy needs your click)
+    Pack {
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Local UI on 127.0.0.1: approve requests, browse sessions, export
+    Ui {
+        /// Port to listen on (0 picks a free one)
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
     },
     /// Print a stored session
     Show {
@@ -103,6 +122,34 @@ fn run(cli: Cli) -> Result<()> {
     let adapter = ClaudeCode::from_env();
     match cli.command {
         Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Ui { port, no_open } => {
+            drop(store);
+            carryover_ui::run_blocking(Store::home(), port, !no_open, "/")?;
+        }
+        Cmd::Pack { ids, no_open } => {
+            if ids.len() > carryover_gate::MAX_SESSIONS {
+                return Err(anyhow!("at most 3 sessions per export"));
+            }
+            for id in &ids {
+                SessionId::parse(id).map_err(|_| anyhow!("not a session id: {id}"))?;
+            }
+            drop(store);
+            let path = format!("/export?sessions={}", ids.join(","));
+            carryover_ui::run_blocking(Store::home(), 0, !no_open, &path)?;
+        }
+        Cmd::Mcp => {
+            let gate = carryover_gate::Gate::new(&store, carryover_clean::Redactor::builtin());
+            if let Err(e) =
+                carryover_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &gate)
+            {
+                carryover_cli::log::log_event(
+                    store.root(),
+                    "mcp_error",
+                    &[("kind", &format!("{:?}", e.kind()))],
+                );
+                return Err(e.into());
+            }
+        }
         Cmd::Pull {
             all: _,
             session: Some(id),
@@ -122,7 +169,10 @@ fn run(cli: Cli) -> Result<()> {
                 .ok_or_else(|| anyhow!("no source session {id}"))?;
             let s = source_session(&path)?.ok_or_else(|| anyhow!("no source session {id}"))?;
             pull_one(&mut store, &adapter, &s)?;
-            println!("pulled cc:{}", s.source_id);
+            println!(
+                "pulled {}",
+                SessionId::new(adapter.prefix(), &s.source_id).as_str()
+            );
         }
         Cmd::Pull { .. } => {
             let r = pull_all(&mut store, &adapter)?;

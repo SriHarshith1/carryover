@@ -1,6 +1,7 @@
 use carryover_format::{FORMAT_VERSION, Manifest, Role, Session, SessionId, SessionStatus, Turn};
 use carryover_store::{Store, StoreError, Upsert};
 use chrono::{DateTime, TimeZone, Utc};
+use rusqlite::Connection;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -81,8 +82,8 @@ fn upsert_writes_then_is_unchanged() {
     let mut st = open(&d);
     let s = sess("a", "h1", 10, 1);
     let t = [turn(&s, "t1", "hello")];
-    assert_eq!(st.upsert_session(&s, &t).unwrap(), Upsert::Written);
-    assert_eq!(st.upsert_session(&s, &t).unwrap(), Upsert::Unchanged);
+    assert_eq!(st.upsert_session(&s, &t, 1).unwrap(), Upsert::Written);
+    assert_eq!(st.upsert_session(&s, &t, 1).unwrap(), Upsert::Unchanged);
 }
 
 #[test]
@@ -90,10 +91,11 @@ fn upsert_rewrites_when_hash_changes() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let s = sess("a", "h1", 10, 1);
-    st.upsert_session(&s, &[turn(&s, "t1", "hello")]).unwrap();
+    st.upsert_session(&s, &[turn(&s, "t1", "hello")], 1)
+        .unwrap();
     let s2 = sess("a", "h2", 11, 2);
     let t2 = [turn(&s2, "t1", "hello"), turn(&s2, "t2", "more")];
-    assert_eq!(st.upsert_session(&s2, &t2).unwrap(), Upsert::Written);
+    assert_eq!(st.upsert_session(&s2, &t2, 1).unwrap(), Upsert::Written);
     let (got, turns) = st.session(&s2.id).unwrap().unwrap();
     assert_eq!(got, s2);
     assert_eq!(turns.len(), 2);
@@ -105,7 +107,7 @@ fn session_file_uses_safe_stem() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let s = sess("0f1e-uuid", "h", 1, 0);
-    st.upsert_session(&s, &[]).unwrap();
+    st.upsert_session(&s, &[], 1).unwrap();
     assert!(d.path().join("home/sessions/cc_0f1e-uuid.jsonl").exists());
 }
 
@@ -115,7 +117,7 @@ fn sessions_index_matches_db() {
     let mut st = open(&d);
     for (i, n) in ["a", "b", "c"].iter().enumerate() {
         let s = sess(n, "h", i as i64, 0);
-        st.upsert_session(&s, &[]).unwrap();
+        st.upsert_session(&s, &[], 1).unwrap();
     }
     let text = std::fs::read_to_string(d.path().join("home/sessions.jsonl")).unwrap();
     let lines: Vec<Session> = text
@@ -138,6 +140,7 @@ fn search_finds_turn_text() {
             turn(&s, "t1", "unrelated"),
             turn(&s, "t2", "run diskutil list now"),
         ],
+        1,
     )
     .unwrap();
     let hits = st.search("diskutil", 10).unwrap();
@@ -155,7 +158,7 @@ fn unicode_round_trip() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let s = sess("a", "h", 1, 1);
-    st.upsert_session(&s, &[turn(&s, "t1", "తెలుగు 🚀 中文")])
+    st.upsert_session(&s, &[turn(&s, "t1", "తెలుగు 🚀 中文")], 1)
         .unwrap();
     let (_, t) = st.session(&s.id).unwrap().unwrap();
     assert_eq!(t[0].text, "తెలుగు 🚀 中文");
@@ -166,11 +169,11 @@ fn rewrite_replaces_fts_rows() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let s = sess("a", "h1", 1, 1);
-    st.upsert_session(&s, &[turn(&s, "t1", "oldword here")])
+    st.upsert_session(&s, &[turn(&s, "t1", "oldword here")], 1)
         .unwrap();
     assert_eq!(st.search("oldword", 5).unwrap().len(), 1);
     let s2 = sess("a", "h2", 2, 1);
-    st.upsert_session(&s2, &[turn(&s2, "t1", "newword here")])
+    st.upsert_session(&s2, &[turn(&s2, "t1", "newword here")], 1)
         .unwrap();
     assert!(st.search("oldword", 5).unwrap().is_empty());
     assert_eq!(st.search("newword", 5).unwrap().len(), 1);
@@ -185,7 +188,7 @@ fn marks_missing_sources() {
     let mut other = sess("c", "h", 3, 0);
     other.app = "other".into();
     for s in [&a, &b, &other] {
-        st.upsert_session(s, &[]).unwrap();
+        st.upsert_session(s, &[], 1).unwrap();
     }
     assert_eq!(
         st.mark_source_missing(std::slice::from_ref(&a.id), "claude-code")
@@ -220,7 +223,7 @@ fn parallel_upserts_do_not_corrupt() {
                 let mut st = Store::open(&root).unwrap();
                 for i in 0..20 {
                     let s = sess(&format!("{p}{i}"), "h", i, 1);
-                    st.upsert_session(&s, &[turn(&s, "t", "word")]).unwrap();
+                    st.upsert_session(&s, &[turn(&s, "t", "word")], 1).unwrap();
                 }
             })
         })
@@ -240,11 +243,11 @@ fn crash_during_write_keeps_old_file() {
     let mut st = open(&d);
     let s = sess("a", "h1", 1, 1);
     let t1 = [turn(&s, "t1", "v1")];
-    st.upsert_session(&s, &t1).unwrap();
+    st.upsert_session(&s, &t1, 1).unwrap();
     let dir = d.path().join("home/sessions");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let s2 = sess("a", "h2", 2, 1);
-    let r = st.upsert_session(&s2, &[turn(&s2, "t1", "v2")]);
+    let r = st.upsert_session(&s2, &[turn(&s2, "t1", "v2")], 1);
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(r.is_err());
     let (got, turns) = st.session(&s.id).unwrap().unwrap();
@@ -257,16 +260,16 @@ fn new_session_is_facts_pending() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let s = sess("a", "h1", 1, 0);
-    st.upsert_session(&s, &[]).unwrap();
+    st.upsert_session(&s, &[], 1).unwrap();
     assert_eq!(st.facts_pending().unwrap(), vec![s.id.clone()]);
     // clear the flag directly, then check Unchanged leaves it and a rewrite sets it
     let db = rusqlite::Connection::open(d.path().join("home/index.sqlite")).unwrap();
     db.execute("UPDATE sessions SET facts_pending = 0", [])
         .unwrap();
-    assert_eq!(st.upsert_session(&s, &[]).unwrap(), Upsert::Unchanged);
+    assert_eq!(st.upsert_session(&s, &[], 1).unwrap(), Upsert::Unchanged);
     assert!(st.facts_pending().unwrap().is_empty());
     let s2 = sess("a", "h2", 2, 0);
-    st.upsert_session(&s2, &[]).unwrap();
+    st.upsert_session(&s2, &[], 1).unwrap();
     assert_eq!(st.facts_pending().unwrap(), vec![s.id.clone()]);
 }
 
@@ -302,7 +305,7 @@ fn lock_timeout_returns_error() {
         .with_lock_timeout(Duration::from_millis(200));
     let s = sess("a", "h", 1, 0);
     let start = Instant::now();
-    let r = st.upsert_session(&s, &[]);
+    let r = st.upsert_session(&s, &[], 1);
     assert!(matches!(r, Err(StoreError::LockTimeout)));
     assert!(start.elapsed() < Duration::from_secs(1));
 }
@@ -330,7 +333,7 @@ fn lock_timeout_waits_for_release() {
         .unwrap()
         .with_lock_timeout(Duration::from_millis(1000));
     let s = sess("a", "h", 1, 0);
-    assert_eq!(st.upsert_session(&s, &[]).unwrap(), Upsert::Written);
+    assert_eq!(st.upsert_session(&s, &[], 1).unwrap(), Upsert::Written);
     holder.join().unwrap();
 }
 
@@ -339,11 +342,11 @@ fn equal_hash_with_new_status_updates_row_and_index() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let a = sess("a", "h", 1, 0);
-    st.upsert_session(&a, &[]).unwrap();
+    st.upsert_session(&a, &[], 1).unwrap();
     st.mark_source_missing(&[], "claude-code").unwrap();
     let (got, _) = st.session(&a.id).unwrap().unwrap();
     assert_eq!(got.status, SessionStatus::SourceMissing);
-    assert_eq!(st.upsert_session(&a, &[]).unwrap(), Upsert::Unchanged);
+    assert_eq!(st.upsert_session(&a, &[], 1).unwrap(), Upsert::Unchanged);
     let (got, _) = st.session(&a.id).unwrap().unwrap();
     assert_eq!(got.status, SessionStatus::Ok);
     let text = std::fs::read_to_string(d.path().join("home/sessions.jsonl")).unwrap();
@@ -367,11 +370,85 @@ fn deadline_bounds_the_lock_wait() {
     let mut st = Store::open_with_busy(&root, Duration::from_millis(100))
         .unwrap()
         .with_deadline(start + Duration::from_millis(300));
-    let r = st.upsert_session(&sess("a", "h", 1, 0), &[]);
+    let r = st.upsert_session(&sess("a", "h", 1, 0), &[], 1);
     assert!(matches!(r, Err(StoreError::LockTimeout)));
     assert!(
         start.elapsed() < Duration::from_millis(900),
         "{:?}",
         start.elapsed()
     );
+}
+
+/// The Plan 1 schema, copied before Plan 2 changed `schema.sql`.
+const PLAN1_DDL: &str = r#"CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    ended TEXT NOT NULL,
+    facts_pending INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS sessions_ended ON sessions(ended DESC);
+CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(session UNINDEXED, turn UNINDEXED, text);
+"#;
+
+#[test]
+fn private_survives_upsert() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let s = sess("p", "h1", 10, 1);
+    st.upsert_session(&s, &[turn(&s, "t1", "a")], 1).unwrap();
+    assert!(st.set_private(&s.id, true).unwrap());
+    let s2 = sess("p", "h2", 20, 2);
+    assert_eq!(
+        st.upsert_session(&s2, &[turn(&s2, "t1", "a"), turn(&s2, "t2", "b")], 1)
+            .unwrap(),
+        Upsert::Written
+    );
+    assert!(st.session(&s.id).unwrap().unwrap().0.private);
+    assert!(st.list_sessions().unwrap()[0].private);
+    let idx = std::fs::read_to_string(st.root().join("sessions.jsonl")).unwrap();
+    assert!(idx.contains("\"private\":true"), "{idx}");
+}
+
+#[test]
+fn new_clean_version_rewrites() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let s = sess("v", "h1", 10, 0);
+    assert_eq!(st.upsert_session(&s, &[], 1).unwrap(), Upsert::Written);
+    assert_eq!(st.upsert_session(&s, &[], 1).unwrap(), Upsert::Unchanged);
+    assert_eq!(st.upsert_session(&s, &[], 2).unwrap(), Upsert::Written);
+    assert_eq!(st.upsert_session(&s, &[], 2).unwrap(), Upsert::Unchanged);
+}
+
+#[test]
+fn opens_plan1_store_and_migrates() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    std::fs::create_dir(&root).unwrap();
+    let s = sess("old", "h1", 10, 0);
+    {
+        let db = Connection::open(root.join("index.sqlite")).unwrap();
+        db.execute_batch(PLAN1_DDL).unwrap();
+        db.execute(
+            "INSERT INTO sessions(id, json, source_hash, ended, facts_pending) VALUES (?1, ?2, ?3, ?4, 1)",
+            rusqlite::params![s.id.as_str(), serde_json::to_string(&s).unwrap(), "h1", "x"],
+        )
+        .unwrap();
+    }
+    let st = Store::open(&root).unwrap();
+    let list = st.list_sessions().unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(!list[0].private);
+    assert!(st.set_private(&s.id, true).unwrap());
+    drop(st);
+    let st = Store::open(&root).unwrap();
+    assert!(st.list_sessions().unwrap()[0].private);
+}
+
+#[test]
+fn set_private_unknown_is_false() {
+    let d = tempfile::tempdir().unwrap();
+    let st = open(&d);
+    assert!(!st.set_private(&SessionId::new("cc", "nope"), true).unwrap());
 }

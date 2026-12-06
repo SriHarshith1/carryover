@@ -6,6 +6,10 @@ mod summary;
 
 pub use redact::{Hit, KindSet, RedactKind, Redactor};
 
+/// Version of the cleaning and redaction rules. Plan 1 output is version 1.
+/// Bump it whenever cleaning or redaction changes, so the store cleans again.
+pub const CLEAN_VERSION: u32 = 2;
+
 use carryover_adapters::{RawKind, RawPart, RawRecord, RawSession};
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
 use chrono::{DateTime, Utc};
@@ -29,6 +33,7 @@ struct Draft {
 /// `ended` set to the Unix epoch.
 pub fn clean(
     raw: &RawSession,
+    app: &str,
     prefix: &str,
     source_hash: &str,
     redactor: &Redactor,
@@ -228,7 +233,7 @@ pub fn clean(
     let red = |t: &str| redactor.redact(t, KindSet::Secrets).0;
     let session = Session {
         id: sid,
-        app: "claude-code".to_string(),
+        app: app.to_string(),
         title: raw.title.as_deref().map(red),
         started,
         ended,

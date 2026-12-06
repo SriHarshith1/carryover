@@ -300,3 +300,54 @@ fn unreadable_file_is_not_marked_missing() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("missing 0"), "{stdout}");
 }
+
+/// Run with CARRYOVER_HOME set to another folder: the log must go to the
+/// opened store, not to `Store::home()`.
+#[test]
+fn pull_logs_to_store_root() {
+    let e = env();
+    let store_root = e.home.join("other");
+    let mut st = carryover_store::Store::open(&store_root).unwrap();
+    // A folder where the session file must go makes the write fail.
+    std::fs::create_dir_all(store_root.join(format!("sessions/cc_{B}.jsonl"))).unwrap();
+    let a = carryover_adapters::ClaudeCode {
+        root: e.root.clone(),
+    };
+    let r = carryover_cli::pull::pull_all(&mut st, &a).unwrap();
+    assert!(r.skipped >= 1);
+    let log = std::fs::read_to_string(store_root.join("logs/carryover.log")).unwrap();
+    assert!(log.contains("pull_error"), "{log}");
+}
+
+#[test]
+fn mcp_answers_on_stdio() {
+    let e = env();
+    cmd(&e, &["pull", "--all"]).assert().success();
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n"
+    );
+    let out = cmd(&e, &["mcp"]).write_stdin(input).assert().success();
+    let text = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn pack_checks_ids_before_starting() {
+    let e = env();
+    cmd(&e, &["pack", "cc:a", "cc:b", "cc:c", "cc:d", "--no-open"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("at most 3 sessions"));
+    cmd(&e, &["pack", "cc:../x", "--no-open"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not a session id"));
+}

@@ -16,6 +16,8 @@ pub const FORMAT_VERSION: u32 = 1;
 pub enum FormatError {
     #[error("unsupported format version {found} (supported: {supported})")]
     UnsupportedVersion { found: u32, supported: u32 },
+    #[error("bad session id")]
+    BadSessionId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -102,6 +104,50 @@ pub struct Fact {
     pub created: DateTime<Utc>,
 }
 
+/// State of an export request. Also the audit trail of what left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestStatus {
+    Pending,
+    Approved,
+    Blocked,
+    Expired,
+}
+
+impl RequestStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RequestStatus::Pending => "pending",
+            RequestStatus::Approved => "approved",
+            RequestStatus::Blocked => "blocked",
+            RequestStatus::Expired => "expired",
+        }
+    }
+}
+
+/// One export request (spec: the approvals record).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Request {
+    pub id: String,
+    pub client: String,
+    pub reason: String,
+    pub query: String,
+    pub sessions: Vec<SessionId>,
+    pub status: RequestStatus,
+    pub created: DateTime<Utc>,
+    pub decided: Option<DateTime<Utc>>,
+    pub sent_hash: Option<String>,
+}
+
+/// One audit log line. `detail` holds IDs, counts and hashes only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AuditEvent {
+    pub ts: DateTime<Utc>,
+    pub request: Option<String>,
+    pub event: String,
+    pub detail: String,
+}
+
 pub fn check_version(m: &Manifest) -> Result<(), FormatError> {
     if m.format_version == FORMAT_VERSION {
         Ok(())
@@ -132,6 +178,9 @@ pub fn json_schema() -> serde_json::Value {
             "SourceRef": v::<SourceRef>(),
             "FactStatus": v::<FactStatus>(),
             "Fact": v::<Fact>(),
+            "RequestStatus": v::<RequestStatus>(),
+            "Request": v::<Request>(),
+            "AuditEvent": v::<AuditEvent>(),
         }
     })
 }

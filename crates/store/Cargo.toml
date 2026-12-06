@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 carryover-format = { path = "../format" }
+serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }

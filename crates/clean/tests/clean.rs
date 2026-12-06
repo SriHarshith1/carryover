@@ -18,7 +18,7 @@ fn raw_of(id: &str) -> RawSession {
 }
 
 fn run(raw: &RawSession) -> (Session, Vec<Turn>) {
-    clean(raw, "cc", "sha256:abc", &Redactor::builtin())
+    clean(raw, "claude-code", "cc", "sha256:abc", &Redactor::builtin())
 }
 
 fn turns_of(name: &str) -> Vec<Turn> {
@@ -287,4 +287,11 @@ fn text_and_tool_use_in_separate_records_chain_without_fork() {
                 <= 1
         );
     }
+}
+
+#[test]
+fn clean_sets_app_from_argument() {
+    let raw = raw_of(BASIC);
+    let (s, _) = clean(&raw, "test-app", "cc", "h", &Redactor::builtin());
+    assert_eq!(s.app, "test-app");
 }

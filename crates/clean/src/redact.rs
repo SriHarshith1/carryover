@@ -68,7 +68,8 @@ impl Redactor {
             ),
             (
                 RedactKind::PrivateKey,
-                r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+                // The END line is optional: a cut key still loses its base64 body.
+                r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9+/=\r\n]*)",
             ),
             (
                 RedactKind::Email,
@@ -76,7 +77,8 @@ impl Redactor {
             ),
             (
                 RedactKind::Phone,
-                r"\+\d{1,3}[\s-]?\d{3,4}[\s-]?\d{3,4}[\s-]?\d{0,4}",
+                // `+`, country code, then digit groups split by one space or `-`.
+                r"\+\d{1,3}(?:[ -]?\d{2,5}){1,5}",
             ),
         ];
         Redactor {
@@ -104,7 +106,7 @@ impl Redactor {
             }
             for m in re.find_iter(text) {
                 if *kind == RedactKind::Phone
-                    && m.as_str().chars().filter(char::is_ascii_digit).count() < 9
+                    && !(9..=15).contains(&m.as_str().chars().filter(char::is_ascii_digit).count())
                 {
                     continue;
                 }
