@@ -233,3 +233,25 @@ fn tool_result_array_content_joins_text() {
         matches!(&raw.records[0].parts[0], RawPart::ToolResult { is_error: false, text } if text == "x\ny")
     );
 }
+
+#[test]
+fn unreadable_file_is_skipped_in_discovery() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("-Users-test-proj");
+    fs::create_dir_all(&dir).unwrap();
+    for e in fs::read_dir(root().join("-Users-test-proj")).unwrap() {
+        let e = e.unwrap();
+        fs::copy(e.path(), dir.join(e.file_name())).unwrap();
+    }
+    let bad = dir.join("11111111-1111-1111-1111-111111111111.jsonl");
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).unwrap();
+    let d = ClaudeCode {
+        root: tmp.path().to_path_buf(),
+    }
+    .discover();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o644)).unwrap();
+    let d = d.unwrap();
+    assert_eq!(d.sessions.len(), 2);
+    assert_eq!(d.skipped, 2); // unsafe name + unreadable
+}

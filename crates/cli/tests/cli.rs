@@ -245,3 +245,19 @@ fn log_event_writes_json_line() {
     assert_eq!(v["session"], "cc:1");
     assert!(v["ts"].is_string());
 }
+
+#[test]
+fn unreadable_source_file_is_skipped_not_fatal() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let bad = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = cmd(&e, &["pull", "--all"]).output().unwrap();
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("written 2, unchanged 0, partial 0, skipped 2, missing 0"),
+        "{stdout}"
+    );
+}

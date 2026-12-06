@@ -118,9 +118,9 @@ impl SourceAdapter for ClaudeCode {
                 .collect();
             files.sort();
             for f in files {
-                match source_session(&f)? {
-                    Some(s) => d.sessions.push(s),
-                    None => d.skipped += 1,
+                match source_session(&f) {
+                    Ok(Some(s)) => d.sessions.push(s),
+                    Ok(None) | Err(_) => d.skipped += 1,
                 }
             }
         }
