@@ -10,6 +10,15 @@ fn parse<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, StoreError> {
     Ok(serde_json::from_str(json)?)
 }
 
+/// What `apply_facts` changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Applied {
+    pub inserted: usize,
+    pub superseded: usize,
+    /// `facts_pending` was cleared (the session did not change meanwhile).
+    pub cleared: bool,
+}
+
 impl Store {
     pub fn insert_request(&self, r: &Request) -> Result<(), StoreError> {
         self.db.execute(
@@ -201,5 +210,78 @@ impl Store {
         }
         out.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.cmp(&b.id)));
         Ok(out)
+    }
+
+    /// One transaction: insert `new`, mark each active `supersedes` target
+    /// superseded, and clear `facts_pending` only if the session's source hash
+    /// still equals `source_hash`. Then rewrite `facts.jsonl`.
+    pub fn apply_facts(
+        &self,
+        id: &SessionId,
+        source_hash: &str,
+        new: &[Fact],
+    ) -> Result<Applied, StoreError> {
+        let tx = self.db.unchecked_transaction()?;
+        let mut superseded = 0;
+        for f in new {
+            self.insert_fact(f)?;
+            let Some(old) = &f.supersedes else { continue };
+            let json: Option<String> = tx
+                .query_row(
+                    "SELECT json FROM facts WHERE id = ?1 AND status = 'active'",
+                    [old],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(json) = json {
+                let mut of: Fact = parse(&json)?;
+                of.status = FactStatus::Superseded;
+                tx.execute(
+                    "UPDATE facts SET status = 'superseded', json = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(&of)?, old],
+                )?;
+                superseded += 1;
+            }
+        }
+        let cleared = tx.execute(
+            "UPDATE sessions SET facts_pending = 0 WHERE id = ?1 AND source_hash = ?2",
+            params![id.as_str(), source_hash],
+        )? == 1;
+        tx.commit()?;
+        self.rewrite_facts_file()?;
+        Ok(Applied {
+            inserted: new.len(),
+            superseded,
+            cleared,
+        })
+    }
+
+    /// Newest `limit` active facts from all sessions, newest first.
+    pub fn active_facts(&self, limit: usize) -> Result<Vec<Fact>, StoreError> {
+        let mut stmt = self.db.prepare(
+            "SELECT json FROM facts WHERE status = 'active' ORDER BY created DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| r.get::<_, String>(0))?;
+        rows.map(|r| parse::<Fact>(&r?)).collect()
+    }
+
+    /// Active facts of one session, oldest first.
+    pub fn session_facts(&self, id: &SessionId) -> Result<Vec<Fact>, StoreError> {
+        self.facts_for(std::slice::from_ref(id))
+    }
+
+    /// `facts.jsonl`: every fact, active and superseded, oldest first.
+    fn rewrite_facts_file(&self) -> Result<(), StoreError> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT json FROM facts ORDER BY created, id")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = String::new();
+        for r in rows {
+            out.push_str(&r?);
+            out.push('\n');
+        }
+        crate::files::atomic_write(&self.root.join("facts.jsonl"), out.as_bytes())?;
+        Ok(())
     }
 }

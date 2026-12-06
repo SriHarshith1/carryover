@@ -2,6 +2,7 @@
 
 mod files;
 mod requests;
+pub use requests::Applied;
 
 use carryover_format::{
     FORMAT_VERSION, FormatError, Manifest, Session, SessionId, SessionStatus, SourceInfo, Turn,

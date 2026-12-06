@@ -1,5 +1,6 @@
 use carryover_format::{
-    AuditEvent, Fact, FactStatus, Request, RequestStatus, SessionId, SourceRef,
+    AuditEvent, Fact, FactStatus, Request, RequestStatus, Role, Session, SessionId, SessionStatus,
+    SourceRef, Turn,
 };
 use carryover_store::Store;
 use chrono::{DateTime, TimeZone, Utc};
@@ -194,4 +195,147 @@ fn two_stores_share_requests() {
         a.request("r_1").unwrap().unwrap().status,
         RequestStatus::Blocked
     );
+}
+
+fn put_session(st: &mut Store, id: &str, hash: &str) -> SessionId {
+    let s = Session {
+        id: SessionId::new("cc", id),
+        app: "claude-code".into(),
+        title: None,
+        started: ts(0),
+        ended: ts(10),
+        folder: None,
+        git_branch: None,
+        models: vec![],
+        turns: 1,
+        private: false,
+        status: SessionStatus::Ok,
+        source_hash: hash.into(),
+        leaf: None,
+    };
+    let t = Turn {
+        session: s.id.clone(),
+        id: "t1".into(),
+        parent: None,
+        role: Role::User,
+        model: None,
+        ts: ts(1),
+        text: "synthetic".into(),
+        sidechain: false,
+    };
+    st.upsert_session(&s, &[t], 2).unwrap();
+    s.id
+}
+
+fn facts_file(d: &tempfile::TempDir) -> Vec<Fact> {
+    std::fs::read_to_string(d.path().join("home/facts.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn apply_inserts_and_clears_pending() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let id = put_session(&mut st, "a", "sha256:a1");
+    let new = [
+        fact("f_1", "a", FactStatus::Active, 20),
+        fact("f_2", "a", FactStatus::Active, 21),
+    ];
+    let ap = st.apply_facts(&id, "sha256:a1", &new).unwrap();
+    assert_eq!((ap.inserted, ap.superseded, ap.cleared), (2, 0, true));
+    assert!(!st.facts_pending().unwrap().contains(&id));
+    assert_eq!(st.facts_for(std::slice::from_ref(&id)).unwrap().len(), 2);
+}
+
+#[test]
+fn apply_marks_superseded() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let a = put_session(&mut st, "a", "sha256:a1");
+    let b = put_session(&mut st, "b", "sha256:b1");
+    st.apply_facts(
+        &a,
+        "sha256:a1",
+        &[fact("f_old", "a", FactStatus::Active, 20)],
+    )
+    .unwrap();
+    let mut newer = fact("f_new", "b", FactStatus::Active, 30);
+    newer.supersedes = Some("f_old".into());
+    let ap = st.apply_facts(&b, "sha256:b1", &[newer]).unwrap();
+    assert_eq!(ap.superseded, 1);
+    assert!(st.facts_for(std::slice::from_ref(&a)).unwrap().is_empty());
+    let file = facts_file(&d);
+    let old = file.iter().find(|f| f.id == "f_old").unwrap();
+    assert_eq!(old.status, FactStatus::Superseded);
+}
+
+#[test]
+fn apply_keeps_pending_when_hash_changed() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let id = put_session(&mut st, "a", "sha256:a1");
+    let ap = st
+        .apply_facts(
+            &id,
+            "sha256:stale",
+            &[fact("f_1", "a", FactStatus::Active, 20)],
+        )
+        .unwrap();
+    assert_eq!((ap.inserted, ap.cleared), (1, false));
+    assert!(st.facts_pending().unwrap().contains(&id));
+}
+
+#[test]
+fn facts_file_lists_all_facts_in_order() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let a = put_session(&mut st, "a", "sha256:a1");
+    st.apply_facts(&a, "sha256:a1", &[fact("f_2", "a", FactStatus::Active, 22)])
+        .unwrap();
+    st.apply_facts(
+        &a,
+        "sha256:a1",
+        &[
+            fact("f_1", "a", FactStatus::Active, 21),
+            fact("f_3", "a", FactStatus::Active, 23),
+        ],
+    )
+    .unwrap();
+    let ids: Vec<String> = facts_file(&d).into_iter().map(|f| f.id).collect();
+    assert_eq!(ids, ["f_1", "f_2", "f_3"]);
+}
+
+#[test]
+fn active_facts_newest_first_with_limit() {
+    let d = tempfile::tempdir().unwrap();
+    let mut st = open(&d);
+    let a = put_session(&mut st, "a", "sha256:a1");
+    st.apply_facts(
+        &a,
+        "sha256:a1",
+        &[
+            fact("f_1", "a", FactStatus::Active, 21),
+            fact("f_2", "a", FactStatus::Active, 22),
+            fact("f_3", "a", FactStatus::Active, 23),
+            fact("f_4", "a", FactStatus::Superseded, 24),
+        ],
+    )
+    .unwrap();
+    let ids: Vec<String> = st
+        .active_facts(2)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(ids, ["f_3", "f_2"]);
+    let mine: Vec<String> = st
+        .session_facts(&a)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(mine, ["f_1", "f_2", "f_3"]);
 }
