@@ -1,1 +1,89 @@
 #![forbid(unsafe_code)]
+//! Source adapters: find and read chat sessions of other tools.
+
+mod claude_code;
+
+pub use claude_code::{ClaudeCode, source_session};
+
+use chrono::{DateTime, Utc};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AdapterError {
+    #[error("io error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSession {
+    pub source_id: String,
+    pub path: PathBuf,
+    /// `"sha256:" + lowercase hex` of the file bytes.
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RawPart {
+    Text(String),
+    Thinking,
+    ToolUse {
+        name: String,
+        input: serde_json::Value,
+    },
+    ToolResult {
+        is_error: bool,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawKind {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawRecord {
+    pub uuid: String,
+    pub parent: Option<String>,
+    pub ts: DateTime<Utc>,
+    pub kind: RawKind,
+    pub message_id: Option<String>,
+    pub model: Option<String>,
+    pub cwd: Option<String>,
+    pub git_branch: Option<String>,
+    pub sidechain: bool,
+    pub parts: Vec<RawPart>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawSession {
+    pub source_id: String,
+    pub records: Vec<RawRecord>,
+    /// Parent link of every record that has a `uuid`, noise records included.
+    pub parents: HashMap<String, Option<String>>,
+    pub title: Option<String>,
+    pub leaf: Option<String>,
+    pub total_lines: u32,
+    pub bad_lines: u32,
+    pub unknown_types: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovery {
+    pub sessions: Vec<SourceSession>,
+    /// `.jsonl` files skipped because of an unsafe name.
+    pub skipped: u32,
+}
+
+pub trait SourceAdapter {
+    fn app(&self) -> &'static str;
+    fn prefix(&self) -> &'static str;
+    fn discover(&self) -> Result<Discovery, AdapterError>;
+    fn read(&self, s: &SourceSession) -> Result<RawSession, AdapterError>;
+}
