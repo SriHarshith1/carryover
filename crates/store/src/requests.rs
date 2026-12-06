@@ -256,10 +256,12 @@ impl Store {
         })
     }
 
-    /// Newest `limit` active facts from all sessions, newest first.
+    /// Newest `limit` active facts from all non-private sessions, newest first.
     pub fn active_facts(&self, limit: usize) -> Result<Vec<Fact>, StoreError> {
         let mut stmt = self.db.prepare(
-            "SELECT json FROM facts WHERE status = 'active' ORDER BY created DESC, id DESC LIMIT ?1",
+            "SELECT f.json FROM facts f JOIN sessions s ON s.id = f.session \
+             WHERE f.status = 'active' AND s.private = 0 \
+             ORDER BY f.created DESC, f.id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit as i64], |r| r.get::<_, String>(0))?;
         rows.map(|r| parse::<Fact>(&r?)).collect()

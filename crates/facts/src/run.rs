@@ -57,6 +57,18 @@ impl RunError {
     }
 }
 
+/// The hook skips `facts.auto` when a run started this recently.
+pub const AUTO_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// A facts run started less than `d` ago (by the mtime of `<root>/facts.last`).
+pub fn ran_within(root: &Path, d: std::time::Duration) -> bool {
+    std::fs::metadata(root.join("facts.last"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < d)
+}
+
 /// How many recent active facts from other sessions the model sees.
 const KNOWN_GLOBAL: usize = 30;
 
@@ -88,6 +100,7 @@ pub fn run_pending(
     if targets.is_empty() {
         return Ok(r);
     }
+    std::fs::write(root.join("facts.last"), chrono::Utc::now().to_rfc3339())?;
     if let Err(e) = client.check() {
         r.ollama = Some(e.kind());
         r.kept_pending = targets.len();

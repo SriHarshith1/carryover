@@ -130,3 +130,32 @@ fn nothing_pending_does_not_call_ollama() {
     let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
     assert_eq!((r.done, r.kept_pending, r.ollama), (0, 0, None));
 }
+
+#[test]
+fn private_session_facts_are_not_shown_to_the_model() {
+    let (_d, root, a, b) = setup();
+    let llm = ScriptedLlm::ok(&[&one("Works at Acme on X")]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), Some(&a)).unwrap();
+    assert_eq!(r.facts_added, 1);
+    Store::open(&root).unwrap().set_private(&a, true).unwrap();
+    let llm = ScriptedLlm::ok(&[&one("Works on project B")]);
+    run_pending(&root, &llm, &FactsConfig::default(), Some(&b)).unwrap();
+    assert_eq!(llm.calls(), 1);
+    assert!(!llm.prompts()[0].contains("Acme"), "{:?}", llm.prompts());
+}
+
+#[test]
+fn run_marks_last_start() {
+    let (_d, root, _, _) = setup();
+    let llm = ScriptedLlm::ok(&[&one("A"), &one("B")]);
+    run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert!(carryover_facts::run::ran_within(
+        &root,
+        std::time::Duration::from_secs(60)
+    ));
+    let d2 = tempfile::tempdir().unwrap();
+    assert!(!carryover_facts::run::ran_within(
+        d2.path(),
+        std::time::Duration::from_secs(60)
+    ));
+}

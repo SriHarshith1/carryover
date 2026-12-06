@@ -154,10 +154,11 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, LlmError> {
         if n == 0 {
             return Ok(out);
         }
-        if b.len() < n + 2 || out.len() + n > MAX_BODY {
+        let end = n.checked_add(2).ok_or(LlmError::Protocol("bad_chunk"))?;
+        if n > MAX_BODY - out.len() || b.len() < end || &b[n..end] != b"\r\n" {
             return Err(bad);
         }
         out.extend_from_slice(&b[..n]);
-        b = &b[n + 2..];
+        b = &b[end..];
     }
 }

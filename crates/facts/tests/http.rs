@@ -87,3 +87,26 @@ fn does_not_follow_redirect() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn hostile_chunk_size_is_an_error_not_a_panic() {
+    let (addr, _) = serve(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\nffffffffffffffff\r\nab"
+            .to_vec(),
+    );
+    assert!(matches!(
+        request(addr, "GET", "/", None, T),
+        Err(LlmError::Protocol("bad_chunk"))
+    ));
+}
+
+#[test]
+fn chunk_without_crlf_is_an_error() {
+    let (addr, _) = serve(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n".to_vec(),
+    );
+    assert!(matches!(
+        request(addr, "GET", "/", None, T),
+        Err(LlmError::Protocol("bad_chunk"))
+    ));
+}
