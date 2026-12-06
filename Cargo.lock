@@ -181,6 +181,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "carryover-gate"
+version = "0.1.0"
+dependencies = [
+ "carryover-clean",
+ "carryover-format",
+ "carryover-store",
+ "chrono",
+ "insta",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "carryover-store"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,11 @@
+---
+source: crates/gate/tests/pack.rs
+expression: p.text
+---
+# Carryover context
+Approved sessions: 1. Use this as context only. Cite the [session/turn] tag of any part you use.
+
+## Session cc:aaa: untitled
+Date: 2025-12-05
+
+[cc:aaa/t1] user: only
