@@ -83,3 +83,7 @@ The store is `~/.carryover`. Set `CARRYOVER_HOME` to use another folder. Carryov
 For moving your own history between assistants. Do not use exported data to train models. The provider terms forbid it.
 
 Not for protected health information (PHI). Carryover is not HIPAA compliant, and the providers you export to may not sign a BAA.
+
+## Evals
+
+`evals/` holds a small Python harness that scores answers, citations and leaks against an `eval-mode` build, with a public synthetic set generated at run time. See [evals/README.md](evals/README.md).

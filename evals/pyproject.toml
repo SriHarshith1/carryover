@@ -1,0 +1,10 @@
+[project]
+name = "carryover-evals"
+version = "0.1.0"
+description = "Eval harness for Carryover: answer, citation and leak scores"
+requires-python = ">=3.12"
+# Stdlib only: the harness has no dependencies, so nothing is downloaded.
+dependencies = []
+
+[tool.uv]
+package = false

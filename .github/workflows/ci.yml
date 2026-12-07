@@ -58,3 +58,17 @@ jobs:
           for t in transcript_line redact http_response mcp_line; do
             cargo +nightly fuzz run "$t" -- -max_total_time=30
           done
+
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+      - run: cargo build -p carryover-cli --features eval-mode --locked
+      - name: harness tests (echo adapter, no model)
+        working-directory: evals
+        env:
+          CARRYOVER_EVAL_BIN: ../target/debug/carryover
+        run: uv run --python 3.12 python -m unittest discover -s tests -t .
