@@ -39,7 +39,7 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 ## Limits
 
 - **Processes that run as you can read the store.** `0700` and `0600` stop other users only. An assistant with file or shell tools (Claude Code and Gemini CLI have them) can read `~/.carryover` directly. This skips the gate and writes no audit line. It can also read the UI token in `ui.json` and approve its own request. The gate controls the MCP channel only. To close this path, block `~/.carryover` in the assistant. In Claude Code, add deny rules such as `Read(~/.carryover/**)` and deny Bash commands that touch that folder. In Gemini CLI, use its sandbox.
-- **The `127.0.0.1` fallback URL.** It exists for browsers that cannot open `*.localhost`. With it, the cookie goes to every loopback port again (see the table). Use the `.localhost` URL when your browser can open it.
+- **The `127.0.0.1` fallback URL.** It exists for browsers that cannot open `*.localhost` (Safari support is not verified; test it by hand). With it, the cookie goes to every loopback port again (see the table). Use the `.localhost` URL when your browser can open it.
 - **The clipboard.** A paste pack is cleared after 2 minutes, or when the UI stops (Ctrl-C, SIGTERM, SIGHUP), if the clipboard still holds it. A kill with SIGKILL leaves it.
 
 ## Out of scope

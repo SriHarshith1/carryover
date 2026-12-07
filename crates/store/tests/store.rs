@@ -518,3 +518,14 @@ fn migrate_adds_facts_last_turn() {
     let st = Store::open(&root).unwrap();
     assert_eq!(st.facts_last_turn(&s.id).unwrap(), None);
 }
+
+#[test]
+fn log_does_not_claim_a_foreign_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mine");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("notes.txt"), "x").unwrap();
+    carryover_store::log_event(&root, "hook_error", &[]);
+    assert!(!root.join("logs").exists());
+    assert!(Store::open(&root).is_err());
+}

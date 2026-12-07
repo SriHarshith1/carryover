@@ -112,6 +112,18 @@ fn main() {
         }
     };
     // An eval build auto-approves: keep it away from the real hook and UI.
+    // `hook stop` must still exit 0, or Claude Code blocks the session end.
+    if carryover_mcp::EVAL_MODE
+        && matches!(
+            cli.command,
+            Cmd::Hook {
+                action: HookCmd::Stop
+            }
+        )
+    {
+        carryover_store::log_event(&carryover_store::Store::home(), "eval_build_refused", &[]);
+        std::process::exit(0);
+    }
     if carryover_mcp::EVAL_MODE
         && matches!(
             cli.command,

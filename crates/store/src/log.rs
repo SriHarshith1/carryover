@@ -8,6 +8,9 @@ pub fn log_event(home: &Path, event: &str, fields: &[(&str, &str)]) {
 }
 
 fn try_log(home: &Path, event: &str, fields: &[(&str, &str)]) -> std::io::Result<()> {
+    // Never create logs/ in a folder that is not ours: it would make that
+    // folder look like a store and defeat the foreign-folder refusal.
+    crate::files::refuse_foreign_dir(home)?;
     let dir = home.join("logs");
     create_private_dir(&dir)?;
     let mut obj = serde_json::Map::new();

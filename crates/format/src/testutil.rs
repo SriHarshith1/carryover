@@ -1,8 +1,8 @@
 //! Helpers for tests in other crates. Not part of the format.
 
-/// Does this process obey file mode bits? False as root (for example in the
-/// CI no-network job under `unshare -r`), where a 0o000 file is still
-/// readable. Tests that use 0o000 files skip when this is false.
+/// Does this process obey file mode bits? False as root (for example a
+/// local run under `sudo` or in a root container), where a 0o000 file is
+/// still readable. Tests that use 0o000 files skip when this is false.
 #[doc(hidden)]
 pub fn perms_enforced() -> bool {
     use std::os::unix::fs::PermissionsExt;

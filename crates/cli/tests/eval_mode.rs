@@ -170,3 +170,17 @@ fn version_marks_eval_build() {
         "carryover 0.1.0+eval-mode"
     );
 }
+
+#[cfg(feature = "eval-mode")]
+#[test]
+fn eval_build_hook_stop_exits_zero() {
+    let e = env();
+    let out = Command::new(bin())
+        .env("CARRYOVER_HOME", &e.home)
+        .args(["hook", "stop"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "exit 2 would block Claude Code");
+    let log = std::fs::read_to_string(e.home.join("logs/carryover.log")).unwrap_or_default();
+    assert!(log.contains("eval_build_refused"), "{log}");
+}

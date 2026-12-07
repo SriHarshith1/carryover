@@ -8,6 +8,8 @@ use carryover_format::{Fact, Role, Session, Turn, main_thread};
 pub const CUT_MARK: &str = " [… cut]\n";
 
 /// Room per session for the "omitted" lines and the subagent heading.
+/// Most chars the facts section may use.
+pub const MAX_FACTS_CHARS: usize = MAX_PACK_CHARS / 4;
 const MARKER_RESERVE: usize = 128;
 
 /// What the user previews and what is sent: the same bytes.
@@ -100,13 +102,26 @@ pub fn render(
     ));
     if !facts.is_empty() {
         out.push_str("\n## Facts\n");
+        // Facts get at most a quarter of the limit, so turns keep room.
+        let mut used = 0;
+        let mut omitted = 0;
         for f in facts {
-            out.push_str(&format!(
+            let line = format!(
                 "- {} [{}/{}]\n",
                 red.text(&f.text),
                 f.source.session.as_str(),
                 f.source.turn
-            ));
+            );
+            let n = line.chars().count();
+            if omitted > 0 || used + n > MAX_FACTS_CHARS {
+                omitted += 1;
+                continue;
+            }
+            used += n;
+            out.push_str(&line);
+        }
+        if omitted > 0 {
+            out.push_str(&format!("[… {omitted} facts omitted]\n"));
         }
     }
     // Headings first, so the turn budget is what is left of the limit.

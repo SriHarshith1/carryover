@@ -162,3 +162,19 @@ fn pack_never_exceeds_limit_with_facts() {
         p.text.chars().count()
     );
 }
+
+#[test]
+fn facts_alone_cannot_exceed_limit() {
+    let s = session("aaa", Some("t"), 1);
+    let items = vec![(s.clone(), chain(&s, &["hi"]))];
+    let facts: Vec<Fact> = (0..400)
+        .map(|_| fact(&"f".repeat(900), "aaa", "t1"))
+        .collect();
+    let p = render(&items, &facts, PackOptions::default(), &Redactor::builtin());
+    assert!(
+        p.text.chars().count() <= MAX_PACK_CHARS,
+        "{}",
+        p.text.chars().count()
+    );
+    assert!(p.text.contains("[cc:aaa/t1] user: hi"), "turns keep room");
+}
