@@ -210,6 +210,19 @@ impl Store {
         Ok(())
     }
 
+    /// The newest turn a past facts run covered (`None`: never run).
+    pub fn facts_last_turn(&self, id: &SessionId) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT facts_last_turn FROM sessions WHERE id = ?1",
+                [id.as_str()],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Active facts from the given sessions, oldest first.
     pub fn facts_for(&self, ids: &[SessionId]) -> Result<Vec<Fact>, StoreError> {
         let mut out = Vec::new();
@@ -228,12 +241,14 @@ impl Store {
 
     /// One transaction: insert `new`, mark each active `supersedes` target
     /// superseded, and clear `facts_pending` only if the session's source hash
-    /// still equals `source_hash`. Then rewrite `facts.jsonl`.
+    /// still equals `source_hash`; then also store `last_turn` (the newest
+    /// turn the facts cover) when given. Then rewrite `facts.jsonl`.
     pub fn apply_facts(
         &self,
         id: &SessionId,
         source_hash: &str,
         new: &[Fact],
+        last_turn: Option<&str>,
     ) -> Result<Applied, StoreError> {
         let tx = self.db.unchecked_transaction()?;
         let mut superseded = 0;
@@ -258,8 +273,10 @@ impl Store {
             }
         }
         let cleared = tx.execute(
-            "UPDATE sessions SET facts_pending = 0 WHERE id = ?1 AND source_hash = ?2",
-            params![id.as_str(), source_hash],
+            "UPDATE sessions SET facts_pending = 0, \
+             facts_last_turn = COALESCE(?3, facts_last_turn) \
+             WHERE id = ?1 AND source_hash = ?2",
+            params![id.as_str(), source_hash, last_turn],
         )? == 1;
         tx.commit()?;
         self.rewrite_facts_file()?;

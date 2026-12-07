@@ -499,3 +499,22 @@ fn pull_rewrites_index_once() {
     let idx = std::fs::read_to_string(dir.path().join("home/sessions.jsonl")).unwrap();
     assert_eq!(idx.lines().count(), 20);
 }
+
+#[test]
+fn migrate_adds_facts_last_turn() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    std::fs::create_dir(&root).unwrap();
+    let s = sess("old", "h1", 10, 0);
+    {
+        let db = Connection::open(root.join("index.sqlite")).unwrap();
+        db.execute_batch(PLAN1_DDL).unwrap();
+        db.execute(
+            "INSERT INTO sessions(id, json, source_hash, ended, facts_pending) VALUES (?1, ?2, ?3, ?4, 1)",
+            rusqlite::params![s.id.as_str(), serde_json::to_string(&s).unwrap(), "h1", "x"],
+        )
+        .unwrap();
+    }
+    let st = Store::open(&root).unwrap();
+    assert_eq!(st.facts_last_turn(&s.id).unwrap(), None);
+}

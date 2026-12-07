@@ -250,7 +250,7 @@ fn apply_inserts_and_clears_pending() {
         fact("f_1", "a", FactStatus::Active, 20),
         fact("f_2", "a", FactStatus::Active, 21),
     ];
-    let ap = st.apply_facts(&id, "sha256:a1", &new).unwrap();
+    let ap = st.apply_facts(&id, "sha256:a1", &new, None).unwrap();
     assert_eq!((ap.inserted, ap.superseded, ap.cleared), (2, 0, true));
     assert!(!st.facts_pending().unwrap().contains(&id));
     assert_eq!(st.facts_for(std::slice::from_ref(&id)).unwrap().len(), 2);
@@ -266,11 +266,12 @@ fn apply_marks_superseded() {
         &a,
         "sha256:a1",
         &[fact("f_old", "a", FactStatus::Active, 20)],
+        None,
     )
     .unwrap();
     let mut newer = fact("f_new", "b", FactStatus::Active, 30);
     newer.supersedes = Some("f_old".into());
-    let ap = st.apply_facts(&b, "sha256:b1", &[newer]).unwrap();
+    let ap = st.apply_facts(&b, "sha256:b1", &[newer], None).unwrap();
     assert_eq!(ap.superseded, 1);
     assert!(st.facts_for(std::slice::from_ref(&a)).unwrap().is_empty());
     let file = facts_file(&d);
@@ -288,6 +289,7 @@ fn apply_keeps_pending_when_hash_changed() {
             &id,
             "sha256:stale",
             &[fact("f_1", "a", FactStatus::Active, 20)],
+            None,
         )
         .unwrap();
     assert_eq!((ap.inserted, ap.cleared), (1, false));
@@ -299,8 +301,13 @@ fn facts_file_lists_all_facts_in_order() {
     let d = tempfile::tempdir().unwrap();
     let mut st = open(&d);
     let a = put_session(&mut st, "a", "sha256:a1");
-    st.apply_facts(&a, "sha256:a1", &[fact("f_2", "a", FactStatus::Active, 22)])
-        .unwrap();
+    st.apply_facts(
+        &a,
+        "sha256:a1",
+        &[fact("f_2", "a", FactStatus::Active, 22)],
+        None,
+    )
+    .unwrap();
     st.apply_facts(
         &a,
         "sha256:a1",
@@ -308,6 +315,7 @@ fn facts_file_lists_all_facts_in_order() {
             fact("f_1", "a", FactStatus::Active, 21),
             fact("f_3", "a", FactStatus::Active, 23),
         ],
+        None,
     )
     .unwrap();
     let ids: Vec<String> = facts_file(&d).into_iter().map(|f| f.id).collect();
@@ -328,6 +336,7 @@ fn active_facts_newest_first_with_limit() {
             fact("f_3", "a", FactStatus::Active, 23),
             fact("f_4", "a", FactStatus::Superseded, 24),
         ],
+        None,
     )
     .unwrap();
     let ids: Vec<String> = st

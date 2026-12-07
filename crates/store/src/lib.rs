@@ -77,6 +77,10 @@ fn migrate(db: &Connection) -> Result<(), StoreError> {
             "clean_version",
             "ALTER TABLE sessions ADD COLUMN clean_version INTEGER NOT NULL DEFAULT 1",
         ),
+        (
+            "facts_last_turn",
+            "ALTER TABLE sessions ADD COLUMN facts_last_turn TEXT",
+        ),
     ] {
         if !cols.iter().any(|c| c == name) {
             db.execute_batch(ddl)?;

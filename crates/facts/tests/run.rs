@@ -124,8 +124,8 @@ fn only_runs_one_session() {
 fn nothing_pending_does_not_call_ollama() {
     let (_d, root, a, b) = setup();
     let st = Store::open(&root).unwrap();
-    st.apply_facts(&a, "sha256:a", &[]).unwrap();
-    st.apply_facts(&b, "sha256:b", &[]).unwrap();
+    st.apply_facts(&a, "sha256:a", &[], None).unwrap();
+    st.apply_facts(&b, "sha256:b", &[], None).unwrap();
     let llm = ScriptedLlm::down(LlmError::Unreachable);
     let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
     assert_eq!((r.done, r.kept_pending, r.ollama), (0, 0, None));
@@ -158,4 +158,54 @@ fn run_marks_last_start() {
         d2.path(),
         std::time::Duration::from_secs(60)
     ));
+}
+
+#[test]
+fn second_run_sends_only_new_turns() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("home");
+    let mk = |n: usize, hash: &str| {
+        let mut st = Store::open(&root).unwrap();
+        let turns: Vec<Turn> = (0..n)
+            .map(|i| Turn {
+                session: SessionId::new("cc", "inc"),
+                id: format!("u{}", i + 1),
+                parent: (i > 0).then(|| format!("u{i}")),
+                role: if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                },
+                model: None,
+                ts: Timestamp::from_second(1_700_000_000 + i as i64).unwrap(),
+                text: format!("line {i}"),
+                sidechain: false,
+            })
+            .collect();
+        let s = Session {
+            id: SessionId::new("cc", "inc"),
+            app: "claude-code".into(),
+            title: None,
+            started: Timestamp::from_second(1_700_000_000).unwrap(),
+            ended: Timestamp::from_second(1_700_000_100).unwrap(),
+            folder: None,
+            git_branch: None,
+            models: vec![],
+            turns: n as u32,
+            private: false,
+            status: SessionStatus::Ok,
+            source_hash: hash.into(),
+            leaf: Some(format!("u{n}")),
+        };
+        st.upsert_session(&s, &turns, 2).unwrap();
+    };
+    mk(10, "sha256:v1");
+    let llm = ScriptedLlm::ok(&[r#"{"facts": []}"#]);
+    run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    mk(12, "sha256:v2");
+    let llm2 = ScriptedLlm::ok(&[r#"{"facts": []}"#]);
+    run_pending(&root, &llm2, &FactsConfig::default(), None).unwrap();
+    let p = llm2.prompts().join("\n");
+    assert!(p.contains("[t11]"), "{p}");
+    assert!(!p.contains("[t1] "), "{p}");
 }

@@ -120,7 +120,8 @@ pub fn run_pending(
                 known.push(f);
             }
         }
-        match extract_session(client, &s, &turns, &known, cfg) {
+        let after = store.facts_last_turn(id)?;
+        match extract_session(client, &s, &turns, &known, cfg, after.as_deref()) {
             Err(e) => {
                 r.ollama = Some(e.kind());
                 r.kept_pending += targets.len() - i;
@@ -129,7 +130,7 @@ pub fn run_pending(
             Ok(x) => {
                 r.chunk_errors += x.chunk_errors;
                 r.skipped_turns += x.skipped_turns;
-                let ap = store.apply_facts(id, &s.source_hash, &x.facts)?;
+                let ap = store.apply_facts(id, &s.source_hash, &x.facts, x.last_turn.as_deref())?;
                 r.facts_added += ap.inserted;
                 r.superseded += ap.superseded;
                 if ap.cleared {

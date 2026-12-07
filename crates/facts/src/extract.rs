@@ -26,20 +26,36 @@ pub struct Chunk {
     pub tags: Vec<(String, String)>,
 }
 
+/// Main-thread user and assistant turns.
+fn talk<'a>(turns: &'a [Turn], leaf: Option<&str>) -> Vec<&'a Turn> {
+    main_thread(turns, leaf)
+        .into_iter()
+        .filter(|t| matches!(t.role, Role::User | Role::Assistant))
+        .collect()
+}
+
 /// Main-thread user and assistant turns as `[t<n>] <role>: <text>` lines,
 /// packed newest first into at most `max_chunks` windows of `chunk_chars`
 /// chars. Returns the chunks in chat order and the number of turns left out.
+/// With `after` (a turn on the main thread), only later turns are chunked;
+/// tags still count from the start of the session. An `after` that is not on
+/// the main thread (the chat was branched) means a full run.
 pub fn chunks(
     turns: &[Turn],
     leaf: Option<&str>,
     chunk_chars: usize,
     max_chunks: usize,
+    after: Option<&str>,
 ) -> (Vec<Chunk>, usize) {
     let chunk_chars = chunk_chars.max(CUT.chars().count() + 1);
-    let lines: Vec<(String, String, String, usize)> = main_thread(turns, leaf)
+    let talk = talk(turns, leaf);
+    let start = after
+        .and_then(|a| talk.iter().position(|t| t.id == a))
+        .map_or(0, |p| p + 1);
+    let lines: Vec<(String, String, String, usize)> = talk
         .into_iter()
-        .filter(|t| matches!(t.role, Role::User | Role::Assistant))
         .enumerate()
+        .skip(start)
         .map(|(i, t)| {
             let tag = format!("t{}", i + 1);
             let role = if t.role == Role::User {
@@ -202,6 +218,9 @@ pub struct Extraction {
     pub facts: Vec<Fact>,
     pub chunk_errors: usize,
     pub skipped_turns: usize,
+    /// The newest main-thread turn now covered. `None` after a chunk error,
+    /// so the next run retries those turns.
+    pub last_turn: Option<String>,
 }
 
 fn norm(s: &str) -> String {
@@ -216,12 +235,14 @@ pub fn extract_session(
     turns: &[Turn],
     known: &[Fact],
     cfg: &FactsConfig,
+    after: Option<&str>,
 ) -> Result<Extraction, LlmError> {
     let (cs, skipped_turns) = chunks(
         turns,
         session.leaf.as_deref(),
         cfg.chunk_chars,
         cfg.max_chunks,
+        after,
     );
     let mut x = Extraction {
         skipped_turns,
@@ -263,6 +284,11 @@ pub fn extract_session(
                 created: jiff::Timestamp::now(),
             });
         }
+    }
+    if x.chunk_errors == 0 {
+        x.last_turn = talk(turns, session.leaf.as_deref())
+            .last()
+            .map(|t| t.id.clone());
     }
     Ok(x)
 }
