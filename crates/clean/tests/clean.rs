@@ -295,3 +295,29 @@ fn clean_sets_app_from_argument() {
     let (s, _) = clean(&raw, "test-app", "cc", "h", &Redactor::builtin());
     assert_eq!(s.app, "test-app");
 }
+
+#[test]
+fn title_falls_back_to_first_user_prompt() {
+    let mut raw = raw_of(BASIC);
+    raw.title = None;
+    let (s, _) = run(&raw);
+    assert_eq!(
+        s.title.as_deref(),
+        Some("How much disk space do I have? 😀 నమస్కారం. My key is [REDACTED:api_key]")
+    );
+}
+
+#[test]
+fn fallback_title_is_first_line_cut_to_80_chars() {
+    let mut raw = raw_of(BASIC);
+    raw.title = None;
+    let long = format!("{}\nsecond line", "a".repeat(100));
+    let first_user = raw
+        .records
+        .iter_mut()
+        .find(|r| r.kind == carryover_adapters::RawKind::User)
+        .unwrap();
+    first_user.parts = vec![carryover_adapters::RawPart::Text(long)];
+    let (s, _) = run(&raw);
+    assert_eq!(s.title, Some(format!("{}…", "a".repeat(80))));
+}

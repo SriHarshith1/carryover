@@ -8,7 +8,7 @@ pub use redact::{Hit, KindSet, RedactKind, Redactor};
 
 /// Version of the cleaning and redaction rules. Plan 1 output is version 1.
 /// Bump it whenever cleaning or redaction changes, so the store cleans again.
-pub const CLEAN_VERSION: u32 = 2;
+pub const CLEAN_VERSION: u32 = 3;
 
 use carryover_adapters::{RawKind, RawPart, RawRecord, RawSession};
 use carryover_format::{Role, Session, SessionId, SessionStatus, Turn};
@@ -234,7 +234,11 @@ pub fn clean(
     let session = Session {
         id: sid,
         app: app.to_string(),
-        title: raw.title.as_deref().map(red),
+        title: raw
+            .title
+            .as_deref()
+            .map(red)
+            .or_else(|| fallback_title(&turns)),
         started,
         ended,
         folder: raw.records.iter().find_map(|r| r.cwd.as_deref()).map(red),
@@ -251,4 +255,22 @@ pub fn clean(
         leaf,
     };
     (session, turns)
+}
+
+/// Most chars of a title made from the first prompt.
+const FALLBACK_TITLE_CHARS: usize = 80;
+
+/// Claude Code writes no title line for some short sessions. Use the first
+/// line of the first main-thread user turn (already redacted) instead.
+fn fallback_title(turns: &[Turn]) -> Option<String> {
+    let t = turns
+        .iter()
+        .find(|t| t.role == Role::User && !t.sidechain)?;
+    let line = t.text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.chars().count() <= FALLBACK_TITLE_CHARS {
+        return Some(line.to_string());
+    }
+    let mut cut: String = line.chars().take(FALLBACK_TITLE_CHARS).collect();
+    cut.push('…');
+    Some(cut)
 }
