@@ -52,6 +52,9 @@ pub struct Store {
     db: Connection,
     lock_timeout: Option<Duration>,
     deadline: Option<Instant>,
+    defer_index: std::cell::Cell<bool>,
+    index_dirty: std::cell::Cell<bool>,
+    index_writes: std::cell::Cell<usize>,
 }
 
 /// Add the columns a Plan 1 store lacks. `CREATE TABLE IF NOT EXISTS` keeps
@@ -116,7 +119,29 @@ impl Store {
 
     /// Like `open`, with a chosen SQLite busy timeout.
     pub fn open_with_busy(root: &Path, busy: Duration) -> Result<Store, StoreError> {
+        files::refuse_foreign_dir(root)?;
         files::ensure_private_dir(root)?;
+        // First open: two processes must not race on the manifest, the
+        // schema or the migrations. A separate lock file: readers must still
+        // open while a writer holds `.lock`.
+        let open_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".open.lock"))?;
+        // Wait at most `busy`: the hook must never hang on a busy store.
+        let start = Instant::now();
+        loop {
+            match open_lock.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if start.elapsed() < busy => {
+                    std::thread::sleep(LOCK_POLL.min(busy.saturating_sub(start.elapsed())));
+                }
+                Err(TryLockError::WouldBlock) => return Err(StoreError::LockTimeout),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
         let manifest_path = root.join("manifest.json");
         if manifest_path.exists() {
             let m: Manifest = serde_json::from_slice(&fs::read(&manifest_path)?)?;
@@ -139,11 +164,15 @@ impl Store {
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
         db.execute_batch(SCHEMA)?;
         migrate(&db)?;
+        drop(open_lock);
         Ok(Store {
             root: root.to_path_buf(),
             db,
             lock_timeout: None,
             deadline: None,
+            defer_index: Default::default(),
+            index_dirty: Default::default(),
+            index_writes: Default::default(),
         })
     }
 
@@ -276,7 +305,32 @@ impl Store {
         Ok(Upsert::Written)
     }
 
+    /// While on, upserts skip the `sessions.jsonl` rewrite; turning it off
+    /// writes the index once if anything changed. For bulk pulls.
+    pub fn defer_index(&mut self, on: bool) -> Result<(), StoreError> {
+        self.defer_index.set(on);
+        if !on && self.index_dirty.replace(false) {
+            self.write_index()?;
+        }
+        Ok(())
+    }
+
+    /// How many times this handle wrote `sessions.jsonl`.
+    #[doc(hidden)]
+    pub fn index_writes(&self) -> usize {
+        self.index_writes.get()
+    }
+
     fn rewrite_index(&self) -> Result<(), StoreError> {
+        if self.defer_index.get() {
+            self.index_dirty.set(true);
+            return Ok(());
+        }
+        self.write_index()
+    }
+
+    fn write_index(&self) -> Result<(), StoreError> {
+        self.index_writes.set(self.index_writes.get() + 1);
         let mut out = String::new();
         for s in self.list_sessions()? {
             out.push_str(&serde_json::to_string(&s)?);

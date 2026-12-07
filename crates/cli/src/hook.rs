@@ -135,7 +135,10 @@ fn stop_inner(
         return Err("deadline");
     }
     let mut store = Store::open_with_busy(home, left)
-        .map_err(|_| "store")?
+        .map_err(|e| match e {
+            StoreError::LockTimeout => "lock_timeout",
+            _ => "store",
+        })?
         .with_deadline(deadline);
     let up = pull_one_by(&mut store, &adapter, &s, deadline).map_err(|e| {
         if e.downcast_ref::<DeadlineExceeded>().is_some() {
@@ -217,6 +220,11 @@ pub fn install(write: bool) -> Result<String> {
         return Ok(serde_json::to_string_pretty(&snippet)?);
     }
     let mut path = settings_path();
+    // A link to nothing: writing would replace the link with a plain file.
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) && !path.exists()
+    {
+        bail!("settings path is a broken symlink: {}", path.display());
+    }
     // Follow a symlink so the link stays a link and the real file is replaced.
     if let Ok(real) = path.canonicalize() {
         path = real;

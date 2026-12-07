@@ -455,3 +455,20 @@ fn hook_auto_is_debounced_after_a_recent_run() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!log(&e).contains("facts_run"), "{}", log(&e));
 }
+
+#[test]
+fn install_refuses_dangling_symlink() {
+    let e = env();
+    let _ = std::fs::remove_file(&e.settings);
+    std::os::unix::fs::symlink(e.settings.with_file_name("missing.json"), &e.settings).unwrap();
+    cmd(&e, &["hook", "install", "--write"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("broken symlink"));
+    assert!(
+        std::fs::symlink_metadata(&e.settings)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}

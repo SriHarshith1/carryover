@@ -29,10 +29,14 @@ impl std::fmt::Display for DeadlineExceeded {
 
 impl std::error::Error for DeadlineExceeded {}
 
-/// Read, clean and store one source session.
-pub fn pull_one(store: &mut Store, adapter: &ClaudeCode, s: &SourceSession) -> Result<Upsert> {
-    let (up, _) = pull_checked(store, adapter, s, None)?;
-    Ok(up)
+/// Read, clean and store one source session. Returns the stored ID.
+pub fn pull_one(
+    store: &mut Store,
+    adapter: &ClaudeCode,
+    s: &SourceSession,
+) -> Result<(Upsert, SessionId)> {
+    let (up, _, id) = pull_checked(store, adapter, s, None)?;
+    Ok((up, id))
 }
 
 /// Like `pull_one`, but give up with `DeadlineExceeded` when `deadline` has
@@ -43,7 +47,7 @@ pub fn pull_one_by(
     s: &SourceSession,
     deadline: Instant,
 ) -> Result<Upsert> {
-    let (up, _) = pull_checked(store, adapter, s, Some(deadline))?;
+    let (up, _, _) = pull_checked(store, adapter, s, Some(deadline))?;
     Ok(up)
 }
 
@@ -52,7 +56,7 @@ fn pull_checked(
     adapter: &ClaudeCode,
     s: &SourceSession,
     deadline: Option<Instant>,
-) -> Result<(Upsert, bool)> {
+) -> Result<(Upsert, bool, SessionId)> {
     let raw = adapter.read(s)?;
     let (session, turns) = clean(
         &raw,
@@ -66,7 +70,7 @@ fn pull_checked(
     }
     let partial = session.status == SessionStatus::Partial;
     let up = store.upsert_session(&session, &turns, carryover_clean::CLEAN_VERSION)?;
-    Ok((up, partial))
+    Ok((up, partial, session.id))
 }
 
 /// Pull every discovered session. One failing session does not stop the run.
@@ -96,6 +100,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
         }
     }
     // Unreadable files still exist at the source: they are present.
+    store.defer_index(true)?;
     let mut present: Vec<SessionId> = disc
         .unreadable
         .iter()
@@ -107,7 +112,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
         }
         present.push(SessionId::new(adapter.prefix(), &s.source_id));
         match pull_checked(store, adapter, s, None) {
-            Ok((up, partial)) => {
+            Ok((up, partial, _)) => {
                 match up {
                     Upsert::Written => report.written += 1,
                     Upsert::Unchanged => report.unchanged += 1,
@@ -127,6 +132,7 @@ pub fn pull_all(store: &mut Store, adapter: &ClaudeCode) -> Result<PullReport> {
             }
         }
     }
+    store.defer_index(false)?;
     report.missing = store.mark_source_missing(&present, adapter.app())?;
     store.set_last_pull(
         adapter.app(),

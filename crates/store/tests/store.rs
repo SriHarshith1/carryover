@@ -452,3 +452,50 @@ fn set_private_unknown_is_false() {
     let st = open(&d);
     assert!(!st.set_private(&SessionId::new("cc", "nope"), true).unwrap());
 }
+
+#[test]
+fn parallel_first_open_both_succeed() {
+    for _ in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("home");
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let r = root.clone();
+                std::thread::spawn(move || Store::open(&r).map(|_| ()).map_err(|e| e.to_string()))
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+    }
+}
+
+#[test]
+fn refuses_non_empty_dir_without_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mine");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("notes.txt"), "x").unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Store::open(&root).is_err());
+    let mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755);
+    assert!(!root.join("manifest.json").exists());
+}
+
+#[test]
+fn pull_rewrites_index_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = open(&dir);
+    st.defer_index(true).unwrap();
+    for i in 0..20 {
+        let s = sess(&format!("s{i}"), "h", i, 1);
+        let t = vec![turn(&s, "t1", "hi")];
+        st.upsert_session(&s, &t, 2).unwrap();
+    }
+    assert_eq!(st.index_writes(), 0);
+    st.defer_index(false).unwrap();
+    assert_eq!(st.index_writes(), 1);
+    let idx = std::fs::read_to_string(dir.path().join("home/sessions.jsonl")).unwrap();
+    assert_eq!(idx.lines().count(), 20);
+}

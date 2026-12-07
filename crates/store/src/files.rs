@@ -21,3 +21,45 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
+
+/// Names a store creates. A folder with other entries and no manifest is not
+/// a store: refuse it, so `CARRYOVER_HOME` pointed at the wrong folder does
+/// not change its mode or fill it with files.
+const STORE_NAMES: &[&str] = &[
+    "manifest.json",
+    ".lock",
+    ".open.lock",
+    ".metadata_never_index",
+    "sessions",
+    "sessions.jsonl",
+    "index.sqlite",
+    "index.sqlite-wal",
+    "index.sqlite-shm",
+    "logs",
+    "config.toml",
+    "facts.jsonl",
+    "facts.lock",
+    "facts.last",
+    "audit.jsonl",
+    "ui.json",
+];
+
+pub fn refuse_foreign_dir(dir: &Path) -> std::io::Result<()> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(()); // missing: it will be created
+    };
+    let mut any = false;
+    for e in entries.flatten() {
+        any = true;
+        if STORE_NAMES.iter().any(|n| e.file_name() == *n) {
+            return Ok(());
+        }
+    }
+    if any {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "not a carryover store (no manifest)",
+        ));
+    }
+    Ok(())
+}

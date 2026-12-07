@@ -437,3 +437,25 @@ fn facts_end_to_end_with_fake_ollama() {
     assert!(log.contains("facts_run"), "{log}");
     assert!(!log.contains("synthetic test data"), "{log}");
 }
+
+#[test]
+fn pulled_line_uses_store_id() {
+    let e = env();
+    let out = cmd(&e, &["pull", "--session", B]).assert().success();
+    let line = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let st = carryover_store::Store::open(&e.home).unwrap();
+    let id = st.list_sessions().unwrap()[0].id.clone();
+    assert_eq!(line.trim(), format!("pulled {}", id.as_str()));
+}
+
+#[test]
+fn pull_all_rewrites_index_once() {
+    let e = env();
+    let mut st = carryover_store::Store::open(&e.home).unwrap();
+    let adapter = carryover_adapters::ClaudeCode {
+        root: e.root.clone(),
+    };
+    let r = carryover_cli::pull::pull_all(&mut st, &adapter).unwrap();
+    assert!(r.written > 1, "{r:?}");
+    assert_eq!(st.index_writes(), 1);
+}
