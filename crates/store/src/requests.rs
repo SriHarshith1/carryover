@@ -107,8 +107,15 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Set the status. Content is deleted unless the status is `Approved`.
-    pub fn set_status(&self, id: &str, status: RequestStatus) -> Result<(), StoreError> {
+    /// Move a request from `from` to `to`. Content is deleted unless `to`
+    /// is `Approved`. Returns false (and changes nothing) when the request is
+    /// no longer in `from`: another process decided it first.
+    pub fn set_status(
+        &self,
+        id: &str,
+        from: RequestStatus,
+        to: RequestStatus,
+    ) -> Result<bool, StoreError> {
         let tx = self.db.unchecked_transaction()?;
         let json: Option<String> = tx
             .query_row("SELECT json FROM requests WHERE id = ?1", [id], |r| {
@@ -119,15 +126,22 @@ impl Store {
             return Err(StoreError::NotFound(id.to_string()));
         };
         let mut r: Request = parse(&json)?;
-        r.status = status;
-        let keep = status == RequestStatus::Approved;
-        tx.execute(
+        r.status = to;
+        let keep = to == RequestStatus::Approved;
+        let n = tx.execute(
             "UPDATE requests SET status = ?1, json = ?2, \
-             content = CASE WHEN ?3 THEN content ELSE NULL END WHERE id = ?4",
-            params![status.as_str(), serde_json::to_string(&r)?, keep, id],
+             content = CASE WHEN ?3 THEN content ELSE NULL END \
+             WHERE id = ?4 AND status = ?5",
+            params![
+                to.as_str(),
+                serde_json::to_string(&r)?,
+                keep,
+                id,
+                from.as_str()
+            ],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(n == 1)
     }
 
     pub fn request_content(&self, id: &str) -> Result<Option<String>, StoreError> {

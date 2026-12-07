@@ -206,3 +206,26 @@ async fn every_post_route_needs_csrf() {
         RequestStatus::Pending
     );
 }
+
+#[tokio::test]
+async fn prefill_drops_sessions_made_private() {
+    let u = ui();
+    let st = u.store();
+    st.insert_request(&Request {
+        id: "r_pf".into(),
+        client: "codex".into(),
+        reason: "r".into(),
+        query: "q".into(),
+        sessions: vec![SessionId::new("cc", "aaa"), SessionId::new("cc", "bbb")],
+        status: RequestStatus::Pending,
+        created: Timestamp::now(),
+        decided: None,
+        sent_hash: None,
+    })
+    .unwrap();
+    st.set_private(&SessionId::new("cc", "bbb"), true).unwrap();
+    let d = get(&u, "/requests/r_pf").await;
+    assert_eq!(d.status, StatusCode::OK);
+    assert!(d.body.contains("cc:aaa"), "{}", d.body);
+    assert!(!d.body.contains("cc:bbb"), "{}", d.body);
+}

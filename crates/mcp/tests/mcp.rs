@@ -281,3 +281,26 @@ fn serve_round_trip() {
     assert_eq!(ids, [json!(1), json!(2), json!(3), Value::Null, json!(4)]);
     assert_eq!(lines[3]["error"]["code"], -32600);
 }
+
+#[test]
+fn second_initialize_does_not_rename() {
+    let (_d, st) = store();
+    let g = Gate::new(&st, Redactor::builtin());
+    let mut srv = Server::default();
+    for name in ["a", "b"] {
+        call(
+            &mut srv,
+            &g,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":name,"version":"1"}}}),
+        );
+    }
+    let (text, _) = tool(
+        &mut srv,
+        &g,
+        "request_context",
+        json!({"query":"zebra","reason":"ctx"}),
+    );
+    let rid = text.lines().next().unwrap().trim_start_matches("pending ");
+    assert_eq!(st.request(rid).unwrap().unwrap().client, "a");
+}

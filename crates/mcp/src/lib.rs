@@ -72,8 +72,12 @@ impl Server {
                     .iter()
                     .find(|v| **v == asked)
                     .unwrap_or(&VERSIONS[0]);
-                let name = params["clientInfo"]["name"].as_str().unwrap_or("");
-                self.client = Some(sanitize_client(name));
+                // The first name sticks: a later initialize cannot take over
+                // another client's requests.
+                if self.client.is_none() {
+                    let name = params["clientInfo"]["name"].as_str().unwrap_or("");
+                    self.client = Some(sanitize_client(name));
+                }
                 result(
                     id,
                     json!({
@@ -108,7 +112,8 @@ impl Server {
                 let Some(rid) = s("request_id") else {
                     return error(id, -32602, "request_id must be a string");
                 };
-                match gate.get_approved(rid) {
+                let client = self.client.as_deref().unwrap_or("unknown");
+                match gate.get_approved(rid, client) {
                     Ok(Fetch::Pending) => result(id, text("pending", false)),
                     Ok(Fetch::Blocked) => result(id, text("blocked", false)),
                     Ok(Fetch::Expired) => result(id, text("expired", false)),

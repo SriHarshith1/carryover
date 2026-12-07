@@ -158,7 +158,21 @@ pub async fn detail(
             body.push_str(&notice("This request is no longer pending.", true));
             return Ok(Html(page("Request", &body)).into_response());
         }
-        for sid in &r.sessions {
+        // Suggestions were frozen at request time: drop sessions that are
+        // private or gone now.
+        let live: Vec<_> = st
+            .list_sessions()?
+            .into_iter()
+            .filter(|s| !s.private)
+            .map(|s| s.id)
+            .collect();
+        let suggested: Vec<_> = r
+            .sessions
+            .iter()
+            .filter(|s| live.contains(s))
+            .cloned()
+            .collect();
+        for sid in &suggested {
             body.push_str(&format!(
                 "<div class=\"snippet\">Suggested: <a href=\"/sessions/{}\">{}</a> <span class=\"meta\">{}</span></div>",
                 url(sid.as_str()),
@@ -169,7 +183,7 @@ pub async fn detail(
         body.push_str(&pack_form(
             &format!("/requests/{}/preview", url(&r.id)),
             &state.csrf,
-            &ids_text(&r.sessions),
+            &ids_text(&suggested),
             false,
         ));
         body.push_str(&format!(

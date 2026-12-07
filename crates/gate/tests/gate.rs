@@ -6,6 +6,8 @@ use carryover_gate::{Fetch, Gate, GateError, PackOptions};
 use common::{fixture, id};
 use jiff::Timestamp;
 
+const CLIENT: &str = "a";
+
 fn gate(st: &carryover_store::Store) -> Gate<'_> {
     Gate::new(st, Redactor::builtin())
 }
@@ -112,7 +114,7 @@ fn approve_then_fetch_returns_preview_text() {
     let p = g.preview(&ids, PackOptions::default()).unwrap();
     g.approve(&rid, &ids, PackOptions::default(), &p.hash)
         .unwrap();
-    match g.get_approved(&rid).unwrap() {
+    match g.get_approved(&rid, CLIENT).unwrap() {
         Fetch::Approved(text) => assert_eq!(text, p.text),
         other => panic!("{other:?}"),
     }
@@ -142,7 +144,10 @@ fn approve_refuses_wrong_seen_hash() {
         Err(GateError::Changed)
     ));
     assert_eq!(f.store.request_content(&rid).unwrap(), None);
-    assert!(matches!(g.get_approved(&rid).unwrap(), Fetch::Pending));
+    assert!(matches!(
+        g.get_approved(&rid, CLIENT).unwrap(),
+        Fetch::Pending
+    ));
 }
 
 #[test]
@@ -155,7 +160,10 @@ fn approve_after_expiry_is_refused() {
         g.approve("r_old", &[id("aaa")], PackOptions::default(), &p.hash),
         Err(GateError::NotPending)
     ));
-    assert!(matches!(g.get_approved("r_old").unwrap(), Fetch::Expired));
+    assert!(matches!(
+        g.get_approved("r_old", "test").unwrap(),
+        Fetch::Expired
+    ));
 }
 
 #[test]
@@ -173,7 +181,10 @@ fn fetch_after_fetch_ttl_is_expired() {
             Timestamp::now() - jiff::SignedDuration::from_mins(11),
         )
         .unwrap();
-    assert!(matches!(g.get_approved("r_1").unwrap(), Fetch::Expired));
+    assert!(matches!(
+        g.get_approved("r_1", "test").unwrap(),
+        Fetch::Expired
+    ));
     assert_eq!(f.store.request_content("r_1").unwrap(), None);
 }
 
@@ -197,7 +208,10 @@ fn missing_session_file_blocks() {
         (log[0].event.as_str(), log[0].detail.as_str()),
         ("blocked", "error=store")
     );
-    assert!(matches!(g.get_approved(&rid).unwrap(), Fetch::Blocked));
+    assert!(matches!(
+        g.get_approved(&rid, CLIENT).unwrap(),
+        Fetch::Blocked
+    ));
 }
 
 #[test]
@@ -206,7 +220,10 @@ fn blocked_request_fetches_blocked() {
     let g = gate(&f.store);
     let rid = g.request_context("a", "zebra", "r").unwrap();
     g.block(&rid).unwrap();
-    assert!(matches!(g.get_approved(&rid).unwrap(), Fetch::Blocked));
+    assert!(matches!(
+        g.get_approved(&rid, CLIENT).unwrap(),
+        Fetch::Blocked
+    ));
     let log = f.store.audit_log(1).unwrap();
     assert_eq!(
         (log[0].event.as_str(), log[0].detail.as_str()),
@@ -220,7 +237,7 @@ fn unknown_request_id() {
     let f = fixture();
     let g = gate(&f.store);
     assert!(matches!(
-        g.get_approved("r_nope"),
+        g.get_approved("r_nope", CLIENT),
         Err(GateError::UnknownRequest)
     ));
     assert!(matches!(g.block("r_nope"), Err(GateError::UnknownRequest)));
@@ -237,21 +254,10 @@ fn unknown_session_is_refused() {
 }
 
 #[test]
-fn paste_export_is_audited() {
+fn paste_preview_refuses_changed_hash() {
     let f = fixture();
-    let g = gate(&f.store);
-    let p = g.preview(&[id("bbb")], PackOptions::default()).unwrap();
-    let out = g
-        .export_paste(&[id("bbb")], PackOptions::default(), &p.hash)
-        .unwrap();
-    assert_eq!(out.text, p.text);
-    let log = f.store.audit_log(1).unwrap();
-    assert_eq!(log[0].event, "paste");
-    let reqs = f.store.requests(None, 10).unwrap();
-    assert_eq!(reqs[0].client, "paste");
-    assert_eq!(reqs[0].status, RequestStatus::Approved);
     assert!(matches!(
-        g.export_paste(&[id("bbb")], PackOptions::default(), "sha256:old"),
+        gate(&f.store).paste_preview(&[id("bbb")], PackOptions::default(), "sha256:old"),
         Err(GateError::Changed)
     ));
 }
@@ -267,7 +273,7 @@ fn audit_never_holds_text() {
     let p = g.preview(&ids, PackOptions::default()).unwrap();
     g.approve(&rid, &ids, PackOptions::default(), &p.hash)
         .unwrap();
-    g.get_approved(&rid).unwrap();
+    g.get_approved(&rid, CLIENT).unwrap();
     let rid2 = g.request_context("a", "zebra", "r").unwrap();
     g.block(&rid2).unwrap();
     for e in f.store.audit_log(100).unwrap() {
@@ -292,4 +298,77 @@ fn sanitize_client_names() {
     assert_eq!(sanitize_client("<script>"), "script");
     assert_eq!(sanitize_client(""), "unknown");
     assert_eq!(sanitize_client(&"a".repeat(100)).len(), 64);
+}
+
+#[test]
+fn paste_preview_writes_nothing() {
+    let f = fixture();
+    let g = gate(&f.store);
+    let p0 = g.preview(&[id("bbb")], PackOptions::default()).unwrap();
+    let p = g
+        .paste_preview(&[id("bbb")], PackOptions::default(), &p0.hash)
+        .unwrap();
+    assert_eq!(f.store.requests(None, 10).unwrap().len(), 0);
+    assert_eq!(f.store.audit_log(10).unwrap().len(), 0);
+    g.record_paste(&[id("bbb")], &p).unwrap();
+    let reqs = f.store.requests(None, 10).unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].client, "paste");
+    assert_eq!(reqs[0].status, RequestStatus::Approved);
+    let log = f.store.audit_log(10).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].event, "paste");
+    // An old paste row (decided past FETCH_TTL), then sweep.
+    f.store
+        .decide(
+            &{
+                let mut r = backdated("r_tmp", 0);
+                r.client = "paste".into();
+                f.store.insert_request(&r).unwrap();
+                r.id
+            },
+            RequestStatus::Approved,
+            &[id("bbb")],
+            None,
+            Some("sha256:x"),
+            Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        )
+        .unwrap();
+    g.sweep().unwrap();
+    assert!(
+        !f.store
+            .audit_log(10)
+            .unwrap()
+            .iter()
+            .any(|e| e.event == "expired"),
+        "paste rows must not get expired lines"
+    );
+}
+
+#[test]
+fn get_approved_is_bound_to_client() {
+    let f = fixture();
+    let g = gate(&f.store);
+    let rid = g.request_context("codex", "zebra", "r").unwrap();
+    let ids = [id("aaa")];
+    let p = g.preview(&ids, PackOptions::default()).unwrap();
+    g.approve(&rid, &ids, PackOptions::default(), &p.hash)
+        .unwrap();
+    assert!(matches!(
+        g.get_approved(&rid, "claude-code"),
+        Err(GateError::UnknownRequest)
+    ));
+    assert!(matches!(
+        g.get_approved(&rid, "codex").unwrap(),
+        Fetch::Approved(_)
+    ));
+}
+
+#[test]
+fn reserved_client_names() {
+    use carryover_gate::sanitize_client;
+    assert_eq!(sanitize_client("paste"), "unknown");
+    assert_eq!(sanitize_client("PASTE"), "unknown");
+    assert_eq!(sanitize_client(""), "unknown");
+    assert_eq!(sanitize_client("codex"), "codex");
 }

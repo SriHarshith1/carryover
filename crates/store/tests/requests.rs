@@ -59,7 +59,8 @@ fn requests_filter_and_order() {
     st.insert_request(&req("r_old", "a", 0)).unwrap();
     st.insert_request(&req("r_new", "a", 10)).unwrap();
     st.insert_request(&req("r_mid", "a", 5)).unwrap();
-    st.set_status("r_mid", RequestStatus::Blocked).unwrap();
+    st.set_status("r_mid", RequestStatus::Pending, RequestStatus::Blocked)
+        .unwrap();
     let all: Vec<String> = st
         .requests(None, 10)
         .unwrap()
@@ -120,7 +121,10 @@ fn blocked_clears_content() {
         ts(1),
     )
     .unwrap();
-    st.set_status("r_1", RequestStatus::Blocked).unwrap();
+    assert!(
+        st.set_status("r_1", RequestStatus::Approved, RequestStatus::Blocked)
+            .unwrap()
+    );
     assert_eq!(st.request_content("r_1").unwrap(), None);
     assert_eq!(
         st.request("r_1").unwrap().unwrap().status,
@@ -135,7 +139,8 @@ fn pending_count_per_client() {
     st.insert_request(&req("r_1", "a", 0)).unwrap();
     st.insert_request(&req("r_2", "a", 1)).unwrap();
     st.insert_request(&req("r_3", "b", 2)).unwrap();
-    st.set_status("r_2", RequestStatus::Expired).unwrap();
+    st.set_status("r_2", RequestStatus::Pending, RequestStatus::Expired)
+        .unwrap();
     assert_eq!(st.pending_count("a").unwrap(), 1);
     assert_eq!(st.pending_count("b").unwrap(), 1);
     assert_eq!(st.pending_count("c").unwrap(), 0);
@@ -190,7 +195,8 @@ fn two_stores_share_requests() {
     let b = open(&d);
     a.insert_request(&req("r_1", "a", 0)).unwrap();
     assert!(b.request("r_1").unwrap().is_some());
-    b.set_status("r_1", RequestStatus::Blocked).unwrap();
+    b.set_status("r_1", RequestStatus::Pending, RequestStatus::Blocked)
+        .unwrap();
     assert_eq!(
         a.request("r_1").unwrap().unwrap().status,
         RequestStatus::Blocked
@@ -355,4 +361,27 @@ fn stamp_column_keeps_fixed_nanos_shape() {
         })
         .unwrap();
     assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
+}
+
+#[test]
+fn set_status_is_conditional() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = Store::open(dir.path()).unwrap();
+    st.insert_request(&req("r_c", "x", 0)).unwrap();
+    assert!(
+        !st.set_status("r_c", RequestStatus::Approved, RequestStatus::Expired)
+            .unwrap()
+    );
+    assert_eq!(
+        st.request("r_c").unwrap().unwrap().status,
+        RequestStatus::Pending
+    );
+    assert!(
+        st.set_status("r_c", RequestStatus::Pending, RequestStatus::Expired)
+            .unwrap()
+    );
+    assert_eq!(
+        st.request("r_c").unwrap().unwrap().status,
+        RequestStatus::Expired
+    );
 }

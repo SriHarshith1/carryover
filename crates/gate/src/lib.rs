@@ -82,14 +82,18 @@ pub fn random_hex(bytes: usize) -> std::io::Result<String> {
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The client name of the user's own paste exports. Reserved.
+pub const PASTE_CLIENT: &str = "paste";
+
 /// Client names come from the client itself: keep `[A-Za-z0-9._-]`, 64 max.
+/// Empty and reserved names become `unknown`.
 pub fn sanitize_client(name: &str) -> String {
     let s: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(64)
         .collect();
-    if s.is_empty() {
+    if s.is_empty() || s.eq_ignore_ascii_case(PASTE_CLIENT) {
         "unknown".to_string()
     } else {
         s
@@ -129,8 +133,9 @@ impl<'a> Gate<'a> {
         let now = Timestamp::now();
         let mut n = 0;
         for r in self.store.requests(Some(RequestStatus::Pending), 100_000)? {
-            if now.duration_since(r.created) > REQUEST_TTL {
-                self.expire(&r.id)?;
+            if now.duration_since(r.created) > REQUEST_TTL
+                && self.expire(&r.id, RequestStatus::Pending)?
+            {
                 n += 1;
             }
         }
@@ -138,17 +143,25 @@ impl<'a> Gate<'a> {
             .store
             .requests(Some(RequestStatus::Approved), 100_000)?
         {
-            if r.decided.is_some_and(|d| now.duration_since(d) > FETCH_TTL) {
-                self.expire(&r.id)?;
+            // Paste rows hold no content: nothing to expire.
+            if r.client != PASTE_CLIENT
+                && r.decided.is_some_and(|d| now.duration_since(d) > FETCH_TTL)
+                && self.expire(&r.id, RequestStatus::Approved)?
+            {
                 n += 1;
             }
         }
         Ok(n)
     }
 
-    fn expire(&self, id: &str) -> Result<(), GateError> {
-        self.store.set_status(id, RequestStatus::Expired)?;
-        self.audit(Some(id), "expired", String::new())
+    /// Expire `id` if it is still `from`. Audits only a real change, so a
+    /// race with another process never rewrites a decision.
+    fn expire(&self, id: &str, from: RequestStatus) -> Result<bool, GateError> {
+        if !self.store.set_status(id, from, RequestStatus::Expired)? {
+            return Ok(false);
+        }
+        self.audit(Some(id), "expired", String::new())?;
+        Ok(true)
     }
 
     /// Queue a request. Returns only its ID: nothing about the store leaves.
@@ -283,8 +296,12 @@ impl<'a> Gate<'a> {
         let p = match self.render_checked(&ids, opts) {
             Ok(p) => p,
             Err(e) => {
-                self.store.set_status(id, RequestStatus::Blocked)?;
-                self.audit(Some(id), "blocked", format!("error={}", e.kind()))?;
+                if self
+                    .store
+                    .set_status(id, RequestStatus::Pending, RequestStatus::Blocked)?
+                {
+                    self.audit(Some(id), "blocked", format!("error={}", e.kind()))?;
+                }
                 return Err(e);
             }
         };
@@ -328,25 +345,30 @@ impl<'a> Gate<'a> {
         self.audit(Some(id), "blocked", "by=user".to_string())
     }
 
-    /// The user's own export from the UI (paste pack). Recorded as an
-    /// approved request with client `paste`.
-    pub fn export_paste(
+    /// The paste pack the user is about to copy. Writes nothing: call
+    /// `record_paste` once the copy worked.
+    pub fn paste_preview(
         &self,
         sessions: &[SessionId],
         opts: PackOptions,
         seen_hash: &str,
     ) -> Result<Preview, GateError> {
-        self.sweep()?;
         let p = self.preview(sessions, opts)?;
         if p.hash != seen_hash {
             return Err(GateError::Changed);
         }
+        Ok(p)
+    }
+
+    /// Record a paste the user copied: an approved request with client
+    /// `paste` (no content kept) and a `paste` audit line.
+    pub fn record_paste(&self, sessions: &[SessionId], p: &Preview) -> Result<(), GateError> {
         let ids = Self::checked(sessions)?;
         let id = format!("r_{}", random_hex(8)?);
         let now: Timestamp = Timestamp::now();
         self.store.insert_request(&Request {
             id: id.clone(),
-            client: "paste".to_string(),
+            client: PASTE_CLIENT.to_string(),
             reason: String::new(),
             query: String::new(),
             sessions: ids.clone(),
@@ -357,13 +379,17 @@ impl<'a> Gate<'a> {
         })?;
         self.store
             .decide(&id, RequestStatus::Approved, &ids, None, Some(&p.hash), now)?;
-        self.audit(Some(&id), "paste", Self::sent_detail(&ids, &p))?;
-        Ok(p)
+        self.audit(Some(&id), "paste", Self::sent_detail(&ids, p))
     }
 
-    pub fn get_approved(&self, id: &str) -> Result<Fetch, GateError> {
+    /// Fetch for `client`: a request made by another client is unknown to it.
+    pub fn get_approved(&self, id: &str, client: &str) -> Result<Fetch, GateError> {
         self.sweep()?;
-        let r = self.store.request(id)?.ok_or(GateError::UnknownRequest)?;
+        let r = self
+            .store
+            .request(id)?
+            .filter(|r| r.client == client)
+            .ok_or(GateError::UnknownRequest)?;
         Ok(match r.status {
             RequestStatus::Pending => Fetch::Pending,
             RequestStatus::Blocked => Fetch::Blocked,
@@ -384,5 +410,27 @@ impl<'a> Gate<'a> {
                 }
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expire_after_block_writes_no_audit() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Store::open(dir.path()).unwrap();
+        let g = Gate::new(&st, Redactor::builtin());
+        let rid = g.request_context("a", "q", "r").unwrap();
+        g.block(&rid).unwrap();
+        // A sweep that read the list before the block now tries to expire it.
+        g.expire(&rid, RequestStatus::Pending).unwrap();
+        let log = st.audit_log(10).unwrap();
+        assert!(!log.iter().any(|e| e.event == "expired"), "{log:?}");
+        assert_eq!(
+            st.request(&rid).unwrap().unwrap().status,
+            RequestStatus::Blocked
+        );
     }
 }

@@ -70,14 +70,17 @@ pub async fn copy(State(state): Shared, Form(f): Form<PackForm>) -> Response {
     let clip = state.clipboard.clone();
     let clears = state.clears.clone();
     with_store(&state.clone(), move |st| {
+        let gate = Gate::new(st, Redactor::builtin());
         let res = f.ids().map_err(|m| m.to_string()).and_then(|ids| {
-            Gate::new(st, Redactor::builtin())
-                .export_paste(&ids, f.opts(), &f.seen_hash)
+            gate.paste_preview(&ids, f.opts(), &f.seen_hash)
+                .map(|p| (ids, p))
                 .map_err(|e| error_text(&e))
         });
         let body = match res {
-            Ok(p) => match clip.set(&p.text) {
+            Ok((ids, p)) => match clip.set(&p.text) {
                 Ok(()) => {
+                    // Audit only what really reached the clipboard.
+                    gate.record_paste(&ids, &p)?;
                     clears.add(crate::clipboard::hash(&p.text));
                     crate::clipboard::clear_later(
                         clip.clone(),
