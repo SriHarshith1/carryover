@@ -24,6 +24,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The eval build refuses hook/ui/pack, so only its own tests run on it.
+      - run: cargo test -p carryover-cli --features eval-mode --test eval_mode --locked
+      - run: cargo test -p carryover-mcp -p carryover-gate --features carryover-mcp/eval-mode --locked
       - run: cargo deny check
       - run: cargo audit
 

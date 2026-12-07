@@ -382,6 +382,21 @@ impl<'a> Gate<'a> {
         self.audit(Some(&id), "paste", Self::sent_detail(&ids, p))
     }
 
+    /// Eval builds only: approve a pending request with its own suggested
+    /// sessions, through the normal preview + approve path (so the audit log
+    /// has the usual lines). Returns false when there was nothing to approve.
+    #[cfg(feature = "eval-mode")]
+    pub fn approve_suggested(&self, id: &str) -> Result<bool, GateError> {
+        let r = self.pending(id)?;
+        if r.sessions.is_empty() {
+            return Ok(false);
+        }
+        let opts = PackOptions::default();
+        let p = self.preview(&r.sessions, opts)?;
+        self.approve(id, &r.sessions, opts, &p.hash)?;
+        Ok(true)
+    }
+
     /// Fetch for `client`: a request made by another client is unknown to it.
     pub fn get_approved(&self, id: &str, client: &str) -> Result<Fetch, GateError> {
         self.sweep()?;

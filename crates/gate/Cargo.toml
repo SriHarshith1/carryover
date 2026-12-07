@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+eval-mode = []
+
 [dependencies]
 carryover-clean = { path = "../clean" }
 carryover-format = { path = "../format" }

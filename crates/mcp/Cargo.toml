@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+eval-mode = ["carryover-gate/eval-mode"]
+
 [dependencies]
 carryover-gate = { path = "../gate" }
 serde_json = { workspace = true }

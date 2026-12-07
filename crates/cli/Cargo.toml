@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "carryover"
 path = "src/main.rs"
 
+[features]
+# Auto-approve for the eval harness. Never in a release or installed build.
+eval-mode = ["carryover-mcp/eval-mode"]
+
 [dependencies]
 carryover-format = { path = "../format" }
 carryover-adapters = { path = "../adapters" }

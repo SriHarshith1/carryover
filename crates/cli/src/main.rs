@@ -7,10 +7,15 @@ use carryover_format::{SessionId, main_thread};
 use carryover_store::Store;
 use clap::{Parser, Subcommand};
 
+#[cfg(not(feature = "eval-mode"))]
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(feature = "eval-mode")]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+eval-mode");
+
 #[derive(Parser)]
 #[command(
     name = "carryover",
-    version,
+    version = VERSION,
     about = "Local store for AI chat sessions"
 )]
 struct Cli {
@@ -106,6 +111,16 @@ fn main() {
             std::process::exit(if e.use_stderr() { 1 } else { 0 });
         }
     };
+    // An eval build auto-approves: keep it away from the real hook and UI.
+    if carryover_mcp::EVAL_MODE
+        && matches!(
+            cli.command,
+            Cmd::Hook { .. } | Cmd::Ui { .. } | Cmd::Pack { .. }
+        )
+    {
+        eprintln!("eval-mode build: not for daily use");
+        std::process::exit(2);
+    }
     if let Cmd::Hook { action } = &cli.command {
         match action {
             HookCmd::Stop => carryover_cli::hook::run_stop(),
