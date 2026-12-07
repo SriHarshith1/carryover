@@ -5,7 +5,7 @@
 
 mod pack;
 
-pub use pack::{PackOptions, Preview, render};
+pub use pack::{CUT_MARK, PackOptions, Preview, render};
 
 use carryover_clean::{KindSet, Redactor};
 use carryover_format::{AuditEvent, Request, RequestStatus, Session, SessionId, Turn};

@@ -4,6 +4,12 @@ use crate::{MAX_PACK_CHARS, sha256_hex};
 use carryover_clean::{KindSet, Redactor};
 use carryover_format::{Fact, Role, Session, Turn, main_thread};
 
+/// Ends a turn line that was cut to fit the pack budget.
+pub const CUT_MARK: &str = " [… cut]\n";
+
+/// Room per session for the "omitted" lines and the subagent heading.
+const MARKER_RESERVE: usize = 128;
+
 /// What the user previews and what is sent: the same bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PackOptions {
@@ -40,8 +46,10 @@ fn role(r: &Role) -> &'static str {
     }
 }
 
-/// Keep the newest lines that fit in `budget` characters.
-fn fit(lines: Vec<String>, budget: usize) -> (Vec<String>, usize) {
+/// Keep the newest lines that fit in `budget` characters. When the newest
+/// line alone is over the budget, keep its start (tag included) and end it
+/// with `CUT_MARK`, so one huge paste does not hide the whole session.
+fn fit(mut lines: Vec<String>, budget: usize) -> (Vec<String>, usize) {
     let mut used = 0;
     let mut keep = 0;
     for l in lines.iter().rev() {
@@ -51,6 +59,18 @@ fn fit(lines: Vec<String>, budget: usize) -> (Vec<String>, usize) {
         }
         used += n;
         keep += 1;
+    }
+    if keep == 0
+        && let Some(last) = lines.last_mut()
+    {
+        let tag_end = last.find(": ").map_or(0, |i| i + 2);
+        let room = budget.saturating_sub(CUT_MARK.chars().count());
+        if room >= last[..tag_end].chars().count() && tag_end > 0 {
+            let mut cut: String = last.trim_end_matches('\n').chars().take(room).collect();
+            cut.push_str(CUT_MARK);
+            *last = cut;
+            keep = 1;
+        }
     }
     let omitted = lines.len() - keep;
     (lines.into_iter().skip(omitted).collect(), omitted)
@@ -89,24 +109,37 @@ pub fn render(
             ));
         }
     }
-    let budget = MAX_PACK_CHARS / items.len().max(1);
+    // Headings first, so the turn budget is what is left of the limit.
+    let headings: Vec<String> = items
+        .iter()
+        .map(|(s, _)| {
+            let title = s
+                .title
+                .as_deref()
+                .map(|t| red.text(t))
+                .unwrap_or_else(|| "untitled".to_string());
+            let mut meta = vec![format!("Date: {}", s.started.strftime("%Y-%m-%d"))];
+            if let Some(f) = &s.folder {
+                meta.push(format!("Folder: {}", red.text(f)));
+            }
+            if !s.models.is_empty() {
+                meta.push(format!("Models: {}", s.models.join(", ")));
+            }
+            format!(
+                "\n## Session {}: {}\n{}\n\n",
+                s.id.as_str(),
+                title,
+                meta.join(" · ")
+            )
+        })
+        .collect();
+    let fixed = out.chars().count()
+        + headings.iter().map(|h| h.chars().count()).sum::<usize>()
+        + items.len() * MARKER_RESERVE;
+    let budget = MAX_PACK_CHARS.saturating_sub(fixed) / items.len().max(1);
     let mut omitted_total = 0;
-    for (s, turns) in items {
-        let title = s
-            .title
-            .as_deref()
-            .map(|t| red.text(t))
-            .unwrap_or_else(|| "untitled".to_string());
-        out.push_str(&format!("\n## Session {}: {}\n", s.id.as_str(), title));
-        let mut meta = vec![format!("Date: {}", s.started.strftime("%Y-%m-%d"))];
-        if let Some(f) = &s.folder {
-            meta.push(format!("Folder: {}", red.text(f)));
-        }
-        if !s.models.is_empty() {
-            meta.push(format!("Models: {}", s.models.join(", ")));
-        }
-        out.push_str(&meta.join(" · "));
-        out.push_str("\n\n");
+    for ((s, turns), heading) in items.iter().zip(headings) {
+        out.push_str(&heading);
         let mut line = |t: &Turn| {
             format!(
                 "[{}/{}] {}: {}\n",

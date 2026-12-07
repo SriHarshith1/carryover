@@ -113,3 +113,52 @@ fn pack_truncates_oldest_turns() {
     }
     assert!(p.omitted_turns > 0);
 }
+
+#[test]
+fn oversize_newest_line_is_cut_and_keeps_tag() {
+    let big = "x".repeat(70_000);
+    let mut items = Vec::new();
+    for sid in ["aaa", "bbb", "ccc"] {
+        let s = session(sid, Some("t"), 3);
+        let texts: Vec<&str> = if sid == "aaa" {
+            vec!["older one", "older two", "x"]
+        } else {
+            vec!["a", "b", "c"]
+        };
+        let mut turns = chain(&s, &texts);
+        if sid == "aaa" {
+            // Newest turn (t3) becomes a huge user paste.
+            turns[2].role = carryover_format::Role::User;
+            turns[2].text = big.clone();
+        }
+        items.push((s, turns));
+    }
+    let p = render(&items, &[], PackOptions::default(), &Redactor::builtin());
+    assert!(p.text.contains("[cc:aaa/t3] user: xxx"), "tag kept");
+    assert!(p.text.contains(carryover_gate::CUT_MARK), "cut marker");
+    // Only the two older aaa turns are omitted, not the cut one.
+    assert_eq!(p.omitted_turns, 2);
+}
+
+#[test]
+fn pack_never_exceeds_limit_with_facts() {
+    let long = "y".repeat(5_000);
+    let texts: Vec<&str> = (0..30).map(|_| long.as_str()).collect();
+    let items: Vec<_> = ["aaa", "bbb", "ccc"]
+        .iter()
+        .map(|sid| {
+            let s = session(sid, Some("title"), 30);
+            let t = chain(&s, &texts);
+            (s, t)
+        })
+        .collect();
+    let facts: Vec<Fact> = (0..50)
+        .map(|_| fact(&"z".repeat(200), "aaa", "t1"))
+        .collect();
+    let p = render(&items, &facts, PackOptions::default(), &Redactor::builtin());
+    assert!(
+        p.text.chars().count() <= MAX_PACK_CHARS,
+        "{}",
+        p.text.chars().count()
+    );
+}
