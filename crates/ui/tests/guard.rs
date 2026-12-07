@@ -30,12 +30,71 @@ async fn wrong_host_is_403() {
             "{host}"
         );
     }
-    let ok = Request::get("/sessions")
-        .header("host", "localhost:7000")
+}
+
+fn host_req(host: &str) -> Request<Body> {
+    Request::get("/sessions")
+        .header("host", host)
         .header("cookie", format!("carryover_auth={TOKEN}"))
         .body(Body::empty())
-        .unwrap();
-    assert_eq!(send(u.app(), ok).await.status, StatusCode::OK);
+        .unwrap()
+}
+
+#[tokio::test]
+async fn host_ok_accepts_label_and_loopback_fallback() {
+    let u = ui();
+    let r = send(u.app(), host_req("testlabel0000000.localhost:7000")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = send(u.app(), host_req("127.0.0.1:7000")).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = send(u.app(), host_req("localhost:7000")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("bad host"), "{}", r.body);
+    let r = send(u.app(), host_req("other.localhost:7000")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn origin_label_accepted_for_post() {
+    let u = ui();
+    let mut req = post_req("/sessions/cc:aaa/private", "private=1&csrf=wrong");
+    req.headers_mut().insert(
+        "origin",
+        "http://testlabel0000000.localhost:7000".parse().unwrap(),
+    );
+    req.headers_mut()
+        .insert("sec-fetch-site", "same-origin".parse().unwrap());
+    let r = send(u.app(), req).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("bad csrf token"), "{}", r.body);
+}
+
+#[test]
+fn ui_url_uses_label_host() {
+    assert_eq!(carryover_ui::ui_host("abcd", 4100), "abcd.localhost:4100");
+}
+
+#[test]
+fn stale_ui_json_is_not_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = other.local_addr().unwrap().port();
+    std::fs::write(
+        dir.path().join("ui.json"),
+        format!(r#"{{"port":{port},"pid":1,"token":"abc","label":"deadbeefdeadbeef"}}"#),
+    )
+    .unwrap();
+    let t = std::thread::spawn(move || {
+        // Accept and answer like some other local server.
+        if let Ok((mut s, _)) = other.accept() {
+            use std::io::{Read, Write};
+            let mut b = [0u8; 512];
+            let _ = s.read(&mut b);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi");
+        }
+    });
+    assert_eq!(carryover_ui::running_for_test(dir.path()), None);
+    let _ = t.join();
 }
 
 #[tokio::test]
@@ -178,4 +237,29 @@ async fn security_headers_present() {
         assert_eq!(r.headers["cache-control"], "no-store");
         assert_eq!(r.headers["x-content-type-options"], "nosniff");
     }
+}
+
+#[test]
+fn live_ui_json_is_trusted() {
+    let u = ui();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut state = u.state.clone();
+    state.port = port;
+    rt.spawn(async move { axum::serve(listener, carryover_ui::router(state)).await });
+    std::fs::write(
+        u.state.home.join("ui.json"),
+        format!(r#"{{"port":{port},"pid":1,"token":"{TOKEN}","label":"testlabel0000000"}}"#),
+    )
+    .unwrap();
+    let got = std::thread::spawn({
+        let home = u.state.home.clone();
+        move || carryover_ui::running_for_test(&home)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(got, Some(port));
 }

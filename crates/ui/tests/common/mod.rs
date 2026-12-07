@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use tower::ServiceExt;
 
 pub const PORT: u16 = 7000;
-pub const HOST: &str = "127.0.0.1:7000";
+pub const HOST: &str = "testlabel0000000.localhost:7000";
 pub const TOKEN: &str = "tok123";
 pub const CSRF: &str = "csrf456";
 

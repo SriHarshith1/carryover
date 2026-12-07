@@ -22,7 +22,8 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 | Threat | Control |
 |---|---|
 | CSRF from a web page | Every POST needs the `carryover_auth` cookie (`SameSite=Strict`, `HttpOnly`), a per-run `csrf` form field, and, when the browser sends them, an `Origin` of the UI itself and `Sec-Fetch-Site: same-origin`. `Origin: null` is accepted only together with `Sec-Fetch-Site: same-origin`. |
-| DNS rebinding | The UI refuses any `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. It binds to 127.0.0.1 only. |
+| DNS rebinding | The UI refuses any `Host` that is not `<label>.localhost:<port>` (a random label per run) or the fallback `127.0.0.1:<port>`. Plain `localhost` is refused. It binds to 127.0.0.1 only. |
+| Cookie sent to other local ports | Browsers keep cookies by host, not by port. The UI URL uses a random per-run host `<label>.localhost`, and the cookie is host-only, so a server on another loopback port does not get it (it does not know the label). If you open the printed `127.0.0.1` fallback URL instead, the cookie is set for `127.0.0.1` and other loopback ports can get it again. |
 | Clickjacking | `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'`. |
 | Stolen UI link | The start token in `?t=` is random per run. It turns into a cookie, and the UI redirects to a URL without it. Tokens are compared in constant time. |
 | Other local users | The store folder is `0700`. `ui.json` (port and token) is `0600`. MCP runs over stdio only and opens no port. |
@@ -38,7 +39,7 @@ Carryover keeps your Claude Code sessions on your Mac. It sends at most 3 sessio
 ## Limits
 
 - **Processes that run as you can read the store.** `0700` and `0600` stop other users only. An assistant with file or shell tools (Claude Code and Gemini CLI have them) can read `~/.carryover` directly. This skips the gate and writes no audit line. It can also read the UI token in `ui.json` and approve its own request. The gate controls the MCP channel only. To close this path, block `~/.carryover` in the assistant. In Claude Code, add deny rules such as `Read(~/.carryover/**)` and deny Bash commands that touch that folder. In Gemini CLI, use its sandbox.
-- **The UI cookie is sent to every port on 127.0.0.1.** Browsers do not separate cookies by port. While the UI is open, a hostile server on another loopback port can make your browser send it the `carryover_auth` cookie, and then use the UI as you. That server needs a process on your Mac that listens on loopback. A later version serves the UI on a per-run `*.localhost` host to close this.
+- **The `127.0.0.1` fallback URL.** It exists for browsers that cannot open `*.localhost`. With it, the cookie goes to every loopback port again (see the table). Use the `.localhost` URL when your browser can open it.
 - **The clipboard.** A paste pack is cleared after 2 minutes, or when the UI stops (Ctrl-C, SIGTERM, SIGHUP), if the clipboard still holds it. A kill with SIGKILL leaves it.
 
 ## Out of scope

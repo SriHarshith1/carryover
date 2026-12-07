@@ -27,7 +27,8 @@ fn host_ok(state: &AppState, headers: &HeaderMap) -> bool {
     let Some(h) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
         return false;
     };
-    h == format!("127.0.0.1:{}", state.port) || h == format!("localhost:{}", state.port)
+    // Plain `localhost` is refused: it shares cookies with every local port.
+    h == crate::ui_host(&state.label, state.port) || h == format!("127.0.0.1:{}", state.port)
 }
 
 fn cookie_ok(state: &AppState, headers: &HeaderMap) -> bool {
@@ -45,8 +46,8 @@ fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
     let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
     let same_origin = site == Some("same-origin");
     let origin_ok = origin.is_none_or(|o| {
-        o == format!("http://127.0.0.1:{}", state.port)
-            || o == format!("http://localhost:{}", state.port)
+        o == format!("http://{}", crate::ui_host(&state.label, state.port))
+            || o == format!("http://127.0.0.1:{}", state.port)
             // A browser sends `Origin: null` for some same-origin form posts.
             // Accept it only with the browser-set `Sec-Fetch-Site: same-origin`.
             || (o == "null" && same_origin)

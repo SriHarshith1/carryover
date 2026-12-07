@@ -26,6 +26,9 @@ use std::sync::Arc;
 pub struct AppState {
     pub home: PathBuf,
     pub port: u16,
+    /// Per-run host label: the UI is served at `<label>.localhost:<port>`, so
+    /// the auth cookie (host-only) never goes to another local port.
+    pub label: String,
     pub token: String,
     pub csrf: String,
     pub clipboard: Arc<dyn clipboard::Clipboard>,
@@ -39,6 +42,7 @@ impl AppState {
         Ok(AppState {
             home,
             port,
+            label: carryover_gate::random_hex(8)?,
             token: carryover_gate::random_hex(32)?,
             csrf: carryover_gate::random_hex(32)?,
             clipboard: Arc::new(clipboard::Pbcopy),
@@ -52,6 +56,7 @@ impl AppState {
         AppState {
             home,
             port,
+            label: "testlabel0000000".into(),
             token: token.into(),
             csrf: csrf.into(),
             clipboard: Arc::new(clipboard::FakeClipboard::default()),
@@ -190,23 +195,67 @@ struct UiFile {
     port: u16,
     pid: u32,
     token: String,
+    /// Missing in files from older versions: they then fail the live check.
+    #[serde(default)]
+    label: String,
 }
 
-fn url_for(port: u16, token: &str, path: &str) -> String {
+/// The `Host` the UI is served at.
+pub fn ui_host(label: &str, port: u16) -> String {
+    format!("{label}.localhost:{port}")
+}
+
+fn url_for(host: &str, token: &str, path: &str) -> String {
     let sep = if path.contains('?') { '&' } else { '?' };
-    format!("http://127.0.0.1:{port}{path}{sep}t={token}")
+    format!("http://{host}{path}{sep}t={token}")
+}
+
+fn print_urls(f: &UiFile, path: &str) -> String {
+    let url = url_for(&ui_host(&f.label, f.port), &f.token, path);
+    println!("Carryover UI: {url}");
+    println!(
+        "Fallback (if the browser cannot open .localhost): {}",
+        url_for(&format!("127.0.0.1:{}", f.port), &f.token, path)
+    );
+    url
 }
 
 fn open_url(url: &str) {
     let _ = std::process::Command::new("open").arg(url).status();
 }
 
-/// A UI that is already running, from `ui.json`.
+/// A UI that is already running, from `ui.json`. The file can be stale and
+/// the port reused, so ask the server to prove it knows the token.
 fn running(home: &std::path::Path) -> Option<UiFile> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
     let f: UiFile = serde_json::from_slice(&std::fs::read(home.join("ui.json")).ok()?).ok()?;
-    std::net::TcpStream::connect_timeout(&bind_addr(f.port), std::time::Duration::from_millis(300))
-        .ok()?;
-    Some(f)
+    if f.label.is_empty() {
+        return None;
+    }
+    let mut s =
+        std::net::TcpStream::connect_timeout(&bind_addr(f.port), Duration::from_millis(300))
+            .ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    s.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
+    write!(
+        s,
+        "GET /?t={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        f.token,
+        ui_host(&f.label, f.port)
+    )
+    .ok()?;
+    let mut buf = Vec::new();
+    let _ = s.take(4096).read_to_end(&mut buf);
+    let head = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+    let ok = head.starts_with("http/1.1 303")
+        && head.contains(&format!("set-cookie: {}=", guard::COOKIE));
+    ok.then_some(f)
+}
+
+#[doc(hidden)]
+pub fn running_for_test(home: &std::path::Path) -> Option<u16> {
+    running(home).map(|f| f.port)
 }
 
 fn write_ui_file(home: &std::path::Path, f: &UiFile) -> std::io::Result<()> {
@@ -227,8 +276,7 @@ fn write_ui_file(home: &std::path::Path, f: &UiFile) -> std::io::Result<()> {
 pub async fn run(home: PathBuf, port: u16, open_browser: bool, path: &str) -> anyhow::Result<()> {
     Store::open(&home)?;
     if let Some(f) = running(&home) {
-        let url = url_for(f.port, &f.token, path);
-        println!("Carryover UI: {url}");
+        let url = print_urls(&f, path);
         if open_browser {
             open_url(&url);
         }
@@ -237,16 +285,14 @@ pub async fn run(home: PathBuf, port: u16, open_browser: bool, path: &str) -> an
     let listener = tokio::net::TcpListener::bind(bind_addr(port)).await?;
     let port = listener.local_addr()?.port();
     let state = AppState::new(home.clone(), port)?;
-    write_ui_file(
-        &home,
-        &UiFile {
-            port,
-            pid: std::process::id(),
-            token: state.token.clone(),
-        },
-    )?;
-    let url = url_for(port, &state.token, path);
-    println!("Carryover UI: {url}");
+    let file = UiFile {
+        port,
+        pid: std::process::id(),
+        token: state.token.clone(),
+        label: state.label.clone(),
+    };
+    write_ui_file(&home, &file)?;
+    let url = print_urls(&file, path);
     if open_browser {
         open_url(&url);
     }

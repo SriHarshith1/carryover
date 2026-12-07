@@ -21,7 +21,7 @@ carryover search <query> [--limit 20]
 carryover show <id> [--all-branches] [--json]
 carryover hook install               # print the Stop hook settings
 carryover hook install --write       # merge the Stop hook into ~/.claude/settings.json
-carryover ui [--port N] [--no-open]  # open the local UI on 127.0.0.1
+carryover ui [--port N] [--no-open]  # open the local UI (loopback only)
 carryover pack <id>... [--no-open]   # open the UI export page for 1 to 3 sessions
 carryover mcp                        # MCP server on stdio, for other assistants
 ```
@@ -30,7 +30,7 @@ carryover mcp                        # MCP server on stdio, for other assistants
 
 ## Local UI
 
-`carryover ui` starts a web page on 127.0.0.1 and opens it in your browser. Use it to browse and search sessions, mark sessions private, approve or block MCP requests, make a paste pack, and read the audit log.
+`carryover ui` starts a web page on 127.0.0.1 and opens it in your browser at `http://<label>.localhost:<port>/`, where the label is random for each run. It also prints a `127.0.0.1` fallback URL for a browser that cannot open `*.localhost` (check this in Safari); the fallback is less private, see the threat model. Use it to browse and search sessions, mark sessions private, approve or block MCP requests, make a paste pack, and read the audit log.
 
 `carryover pack <id>...` opens the export page with those sessions. Preview the pack, then copy it. The clipboard is cleared after 2 minutes.
 
