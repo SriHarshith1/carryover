@@ -258,3 +258,48 @@ fn extraction_reports_last_turn() {
     let x = extract_session(&llm, &s, &t, &[], &cfg(10_000, 6), None).unwrap();
     assert_eq!(x.last_turn.as_deref(), Some("u4"));
 }
+
+#[test]
+fn supersede_within_same_run() {
+    let t = users(2, 30);
+    let s = sess(&t);
+    // Chunk 1 adds a fact; chunk 2 replaces it by the id it saw in the prompt.
+    let llm = ScriptedLlm::by_prompt(|user| {
+        if let Some(line) = user.lines().find(|l| l.starts_with("- f_")) {
+            let id = line[2..].split(':').next().unwrap();
+            let tag = if user.contains("[t2]") { "t2" } else { "t1" };
+            serde_json::json!({"facts": [{"text": "Now uses port 9", "kind": "project", "turn": tag, "supersedes": id}]}).to_string()
+        } else {
+            one("Uses port 8", "t1")
+        }
+    });
+    let x = extract_session(&llm, &s, &t, &[], &cfg(40, 6), None).unwrap();
+    assert_eq!(x.chunk_errors, 0);
+    assert_eq!(x.facts.len(), 2, "{:?}", x.facts);
+    assert_eq!(
+        x.facts[1].supersedes.as_deref(),
+        Some(x.facts[0].id.as_str())
+    );
+}
+
+#[test]
+fn known_facts_capped() {
+    let t = users(1, 10);
+    let (cs, _) = chunks(&t, Some("u1"), 1000, 6, None);
+    let many: Vec<Fact> = (0..100)
+        .map(|i| {
+            let mut f = known(&format!("f_{i:03}"), &"k".repeat(200));
+            f.created = Timestamp::from_second(1_600_000_000 + i).unwrap();
+            f
+        })
+        .collect();
+    let p = prompt(&cs[0], &many);
+    let known_part = p.user.split("\nChat:\n").next().unwrap();
+    assert!(
+        known_part.chars().count() <= 8_100,
+        "{}",
+        known_part.chars().count()
+    );
+    assert!(known_part.contains("f_099"), "newest kept");
+    assert!(!known_part.contains("f_000"), "oldest dropped");
+}

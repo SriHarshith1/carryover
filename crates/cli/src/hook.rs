@@ -156,8 +156,11 @@ fn stop_inner(
         }
     })?;
     drop(store);
-    let auto = carryover_facts::Config::load(home)
-        .is_ok_and(|cfg| crate::facts::should_spawn_facts(&cfg, &up))
+    let cfg = carryover_facts::Config::load(home);
+    if cfg.is_err() {
+        log_event(home, "facts_config_invalid", &[]);
+    }
+    let auto = cfg.is_ok_and(|cfg| crate::facts::should_spawn_facts(&cfg, &up))
         && !carryover_facts::run::ran_within(home, carryover_facts::run::AUTO_DEBOUNCE);
     if auto {
         let id = SessionId::new(adapter.prefix(), &s.source_id);

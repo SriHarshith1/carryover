@@ -57,6 +57,7 @@ impl LlmError {
 
 /// True for Ollama cloud model names (`x:cloud`, `x:120b-cloud`, `x-cloud`).
 pub fn is_cloud_name(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
     let tag = model.rsplit_once(':').map(|(_, t)| t).unwrap_or("");
     tag.contains("cloud") || model.ends_with("-cloud")
 }

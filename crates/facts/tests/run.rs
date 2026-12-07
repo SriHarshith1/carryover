@@ -93,8 +93,11 @@ fn private_session_is_skipped() {
     Store::open(&root).unwrap().set_private(&a, true).unwrap();
     let llm = ScriptedLlm::ok(&[&one("Works on project B")]);
     let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
-    assert_eq!((r.done, r.skipped_private), (1, 1));
+    assert_eq!((r.done, r.skipped_private), (1, 0));
     assert_eq!(llm.calls(), 1);
+    // Not listed while private; listed again once it is not private.
+    assert!(pending(&root).is_empty());
+    Store::open(&root).unwrap().set_private(&a, false).unwrap();
     assert_eq!(pending(&root), vec![a]);
 }
 
@@ -208,4 +211,41 @@ fn second_run_sends_only_new_turns() {
     let p = llm2.prompts().join("\n");
     assert!(p.contains("[t11]"), "{p}");
     assert!(!p.contains("[t1] "), "{p}");
+}
+
+#[test]
+fn missing_session_file_does_not_stop_run() {
+    let (_d, root, _a, b) = setup();
+    // b is newest, so it runs first; its file is gone.
+    std::fs::remove_file(
+        root.join("sessions")
+            .join(format!("{}.jsonl", b.file_stem())),
+    )
+    .unwrap();
+    let llm = ScriptedLlm::ok(&[&one("Works on project A")]);
+    let r = run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(r.missing, 1, "{r:?}");
+}
+
+#[test]
+fn private_not_listed_pending() {
+    let (_d, root, a, _b) = setup();
+    Store::open(&root).unwrap().set_private(&a, true).unwrap();
+    assert!(!pending(&root).contains(&a));
+}
+
+#[test]
+fn stale_facts_file_rewritten_on_run() {
+    let (_d, root, _a, _b) = setup();
+    let llm = ScriptedLlm::ok(&[&one("Works on project B"), &one("Works on project A")]);
+    run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    std::fs::write(root.join("facts.jsonl"), "").unwrap();
+    // A new pending session makes the next run start; Ollama is down, so
+    // no apply_facts runs: only the start-of-run sync can fix the file.
+    put(&root, "c", 30);
+    let llm = ScriptedLlm::down(LlmError::Unreachable);
+    run_pending(&root, &llm, &FactsConfig::default(), None).unwrap();
+    let body = std::fs::read_to_string(root.join("facts.jsonl")).unwrap();
+    assert_eq!(body.lines().count(), 2, "{body}");
 }

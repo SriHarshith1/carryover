@@ -134,3 +134,10 @@ fn chat_error_status_is_http_error() {
     };
     assert!(matches!(c.complete(&p), Err(LlmError::Http(500))));
 }
+
+#[test]
+fn cloud_name_any_case() {
+    assert!(carryover_facts::is_cloud_name("Foo:CLOUD"));
+    assert!(carryover_facts::is_cloud_name("bar-Cloud"));
+    assert!(!carryover_facts::is_cloud_name("llama3:8b"));
+}

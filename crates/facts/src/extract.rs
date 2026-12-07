@@ -139,13 +139,28 @@ pub fn schema() -> Value {
     })
 }
 
+/// Most characters of known-fact lines in one prompt (newest kept).
+pub const MAX_KNOWN_CHARS: usize = 8_000;
+
 pub fn prompt(chunk: &Chunk, known: &[Fact]) -> Prompt {
     let mut user = String::from("Known facts:\n");
     if known.is_empty() {
         user.push_str("- none\n");
     }
-    for f in known {
-        user.push_str(&format!("- {}: {}\n", f.id, f.text));
+    let mut newest: Vec<&Fact> = known.iter().collect();
+    newest.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
+    let mut used = 0;
+    let mut lines = Vec::new();
+    for f in newest {
+        let line = format!("- {}: {}\n", f.id, f.text);
+        used += line.chars().count();
+        if used > MAX_KNOWN_CHARS {
+            break;
+        }
+        lines.push(line);
+    }
+    for l in lines.into_iter().rev() {
+        user.push_str(&l);
     }
     user.push_str("\nChat:\n");
     user.push_str(&chunk.text);
@@ -253,11 +268,14 @@ pub fn extract_session(
         .filter(|f| f.status == FactStatus::Active)
         .map(|f| norm(&f.text))
         .collect();
+    // Facts from earlier chunks of this run are known to later chunks, so a
+    // later chunk may supersede them.
+    let mut known_now: Vec<Fact> = known.to_vec();
     for c in &cs {
-        let p = prompt(c, known);
+        let p = prompt(c, &known_now);
         let mut drafts = None;
         for _ in 0..2 {
-            if let Ok(d) = parse_reply(&client.complete(&p)?, c, known) {
+            if let Ok(d) = parse_reply(&client.complete(&p)?, c, &known_now) {
                 drafts = Some(d);
                 break;
             }
@@ -271,7 +289,7 @@ pub fn extract_session(
                 continue;
             }
             let id = carryover_gate::random_hex(6).map_err(|_| LlmError::Protocol("random"))?;
-            x.facts.push(Fact {
+            let f = Fact {
                 id: format!("f_{id}"),
                 text: d.text,
                 kind: d.kind,
@@ -282,7 +300,9 @@ pub fn extract_session(
                     turn: d.turn,
                 },
                 created: jiff::Timestamp::now(),
-            });
+            };
+            known_now.push(f.clone());
+            x.facts.push(f);
         }
     }
     if x.chunk_errors == 0 {

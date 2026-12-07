@@ -111,6 +111,24 @@ pub async fn facts_run(State(state): Shared, Form(f): Form<RunForm>) -> Response
                 let client = OllamaClient::new(&cfg.facts).map_err(|e| e.kind())?;
                 run_pending(&st.home, &client, &cfg.facts, None).map_err(|e| e.kind())
             });
+        let n = |v: usize| v.to_string();
+        match &res {
+            Ok(r) => carryover_store::log_event(
+                &st.home,
+                "facts_run",
+                &[
+                    ("from", "ui"),
+                    ("done", &n(r.done)),
+                    ("added", &n(r.facts_added)),
+                    ("pending", &n(r.kept_pending)),
+                ],
+            ),
+            Err(kind) => carryover_store::log_event(
+                &st.home,
+                "facts_run",
+                &[("from", "ui"), ("error", kind)],
+            ),
+        }
         *job(&st.facts_job) = match res {
             Ok(r) => FactsJob::Done(r),
             Err(kind) => FactsJob::Failed(kind),

@@ -17,6 +17,8 @@ pub struct RunReport {
     pub superseded: usize,
     pub chunk_errors: usize,
     pub skipped_turns: usize,
+    /// Pending sessions whose stored file could not be read.
+    pub missing: usize,
     /// `LlmError::kind()` when the run stopped on Ollama.
     pub ollama: Option<&'static str>,
 }
@@ -101,14 +103,23 @@ pub fn run_pending(
         return Ok(r);
     }
     std::fs::write(root.join("facts.last"), jiff::Timestamp::now().to_string())?;
+    // A failed rewrite after an earlier commit can leave facts.jsonl behind.
+    store.sync_facts_file()?;
     if let Err(e) = client.check() {
         r.ollama = Some(e.kind());
         r.kept_pending = targets.len();
         return Ok(r);
     }
     for (i, id) in targets.iter().enumerate() {
-        let Some((s, turns)) = store.session(id)? else {
-            continue;
+        let (s, turns) = match store.session(id) {
+            Ok(Some(x)) => x,
+            Ok(None) => continue,
+            // One unreadable session file must not stop the run.
+            Err(StoreError::Io(_)) => {
+                r.missing += 1;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
         };
         if s.private {
             r.skipped_private += 1;

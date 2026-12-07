@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod files;
+mod log;
 mod requests;
+pub use log::log_event;
 pub use requests::Applied;
 
 use carryover_format::{
@@ -458,7 +460,8 @@ impl Store {
 
     pub fn facts_pending(&self) -> Result<Vec<SessionId>, StoreError> {
         let mut stmt = self.db.prepare(
-            "SELECT id FROM sessions WHERE facts_pending = 1 ORDER BY ended DESC, id ASC",
+            "SELECT id FROM sessions WHERE facts_pending = 1 AND private = 0 \
+             ORDER BY ended DESC, id ASC",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();

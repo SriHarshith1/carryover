@@ -110,3 +110,30 @@ fn chunk_without_crlf_is_an_error() {
         Err(LlmError::Protocol("bad_chunk"))
     ));
 }
+
+#[test]
+fn slow_drip_hits_total_deadline() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut s, _)) = l.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nX: ");
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(200));
+                if s.write_all(b"a").is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    let start = std::time::Instant::now();
+    let r = request(addr, "GET", "/", None, Duration::from_secs(1));
+    assert!(matches!(r, Err(LlmError::Timeout)), "{r:?}");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+}

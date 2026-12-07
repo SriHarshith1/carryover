@@ -109,7 +109,22 @@ where
     .await;
     match res {
         Ok(Ok(r)) => r,
-        _ => server_error(),
+        Ok(Err(e)) => {
+            // The kind only: error text could hold session text.
+            let kind = if e.downcast_ref::<carryover_store::StoreError>().is_some() {
+                "store"
+            } else if e.downcast_ref::<carryover_gate::GateError>().is_some() {
+                "gate"
+            } else {
+                "other"
+            };
+            carryover_store::log_event(&state.home, "ui_error", &[("kind", kind)]);
+            server_error()
+        }
+        Err(_) => {
+            carryover_store::log_event(&state.home, "ui_error", &[("kind", "panic")]);
+            server_error()
+        }
     }
 }
 

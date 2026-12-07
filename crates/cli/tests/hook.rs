@@ -472,3 +472,13 @@ fn install_refuses_dangling_symlink() {
             .is_symlink()
     );
 }
+
+#[test]
+fn hook_logs_invalid_config() {
+    let e = env();
+    std::fs::create_dir_all(&e.home).unwrap();
+    std::fs::write(e.home.join("config.toml"), "[facts\nauto = yes").unwrap();
+    let input = json!({"session_id": B, "transcript_path": transcript(&e)});
+    stop(&e, &input.to_string());
+    assert!(log(&e).contains("facts_config_invalid"), "{}", log(&e));
+}

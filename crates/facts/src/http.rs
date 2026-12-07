@@ -64,7 +64,31 @@ pub fn request(
     );
     s.write_all(head.as_bytes()).map_err(io_err)?;
     s.write_all(body).map_err(io_err)?;
-    read_response(&mut s)
+    let mut r = Deadline {
+        s,
+        until: std::time::Instant::now() + timeout,
+    };
+    read_response(&mut r)
+}
+
+/// `timeout` bounds the whole answer, not each read: a server that sends
+/// one byte at a time cannot hold the facts lock forever.
+struct Deadline {
+    s: TcpStream,
+    until: std::time::Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self
+            .until
+            .saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.s.set_read_timeout(Some(left))?;
+        self.s.read(buf)
+    }
 }
 
 fn read_response(s: &mut impl Read) -> Result<(u16, Vec<u8>), LlmError> {

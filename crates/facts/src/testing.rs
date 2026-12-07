@@ -87,15 +87,26 @@ pub struct ScriptedLlm {
     replies: Mutex<std::collections::VecDeque<Result<String, crate::LlmError>>>,
     calls: std::sync::atomic::AtomicUsize,
     prompts: Mutex<Vec<String>>,
+    by_prompt: Option<Reply>,
 }
 
+type Reply = Box<dyn Fn(&str) -> String + Send + Sync>;
+
 impl ScriptedLlm {
+    /// Answer each prompt with `f(user text)`.
+    pub fn by_prompt(f: impl Fn(&str) -> String + Send + Sync + 'static) -> ScriptedLlm {
+        let mut s = ScriptedLlm::new(vec![]);
+        s.by_prompt = Some(Box::new(f));
+        s
+    }
+
     pub fn new(replies: Vec<Result<String, crate::LlmError>>) -> ScriptedLlm {
         ScriptedLlm {
             check_err: Mutex::new(None),
             replies: Mutex::new(replies.into()),
             calls: Default::default(),
             prompts: Mutex::new(Vec::new()),
+            by_prompt: None,
         }
     }
 
@@ -131,6 +142,9 @@ impl crate::LlmClient for ScriptedLlm {
     fn complete(&self, p: &crate::Prompt) -> Result<String, crate::LlmError> {
         self.prompts.lock().expect("lock").push(p.user.clone());
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(f) = &self.by_prompt {
+            return Ok(f(&p.user));
+        }
         self.replies
             .lock()
             .expect("lock")

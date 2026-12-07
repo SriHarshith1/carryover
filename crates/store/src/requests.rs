@@ -303,6 +303,11 @@ impl Store {
         self.facts_for(std::slice::from_ref(id))
     }
 
+    /// Write `facts.jsonl` from the database now.
+    pub fn sync_facts_file(&self) -> Result<(), StoreError> {
+        self.rewrite_facts_file()
+    }
+
     /// `facts.jsonl`: every fact, active and superseded, oldest first.
     fn rewrite_facts_file(&self) -> Result<(), StoreError> {
         let mut stmt = self

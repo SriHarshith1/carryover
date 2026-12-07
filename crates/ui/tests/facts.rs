@@ -97,3 +97,34 @@ async fn run_without_model_says_so() {
     let body = wait_for(&u, "No model set").await;
     assert!(body.contains("No model set."), "{body}");
 }
+
+#[tokio::test]
+async fn ui_facts_run_logged() {
+    let u = ui();
+    config(&u, &dead_url());
+    post(&u, "/facts/run", &format!("csrf={CSRF}")).await;
+    let path = u.state.home.join("logs/carryover.log");
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut log = String::new();
+    while Instant::now() < until {
+        log = std::fs::read_to_string(&path).unwrap_or_default();
+        if log.contains("facts_run") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(log.contains("\"facts_run\""), "{log}");
+}
+
+#[tokio::test]
+async fn ui_500_is_logged_without_detail() {
+    let u = ui();
+    let sessions = u.state.home.join("sessions");
+    std::fs::rename(&sessions, u.state.home.join("moved")).unwrap();
+    std::fs::write(&sessions, "not a dir").unwrap();
+    let r = get(&u, "/sessions").await;
+    assert_eq!(r.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    let log = std::fs::read_to_string(u.state.home.join("logs/carryover.log")).unwrap_or_default();
+    assert!(log.contains("\"ui_error\""), "{log}");
+    assert!(!log.contains("zebra"), "{log}");
+}
