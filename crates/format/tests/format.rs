@@ -80,7 +80,8 @@ fn rejects_unknown_format_version() {
 
 #[test]
 fn schema_names_every_type() {
-    let s = json_schema().to_string();
+    let schema = json_schema();
+    let s = schema.to_string();
     for name in [
         "Manifest",
         "SourceInfo",
@@ -96,6 +97,10 @@ fn schema_names_every_type() {
         "AuditEvent",
     ] {
         assert!(s.contains(name), "missing {name}");
+        assert!(
+            schema["definitions"][name].is_object(),
+            "no definition object for {name}"
+        );
     }
 }
 

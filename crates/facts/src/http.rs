@@ -91,6 +91,12 @@ impl Read for Deadline {
     }
 }
 
+/// Parse a whole HTTP answer from memory. For the fuzz targets.
+#[doc(hidden)]
+pub fn parse_response(mut bytes: &[u8]) -> Result<(u16, Vec<u8>), LlmError> {
+    read_response(&mut bytes)
+}
+
 fn read_response(s: &mut impl Read) -> Result<(u16, Vec<u8>), LlmError> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16 * 1024];

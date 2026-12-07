@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod ids;
+pub mod testutil;
 mod thread;
 
 pub use ids::SessionId;

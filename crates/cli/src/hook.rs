@@ -96,7 +96,11 @@ pub fn run_stop() {
     let deadline = Instant::now() + BUDGET;
     // A panic must not print to stderr.
     std::panic::set_hook(Box::new(|_| {}));
-    let _ = std::panic::catch_unwind(|| {
+    let caught = std::panic::catch_unwind(|| {
+        #[cfg(debug_assertions)]
+        if std::env::var_os("CARRYOVER_TEST_PANIC").is_some() {
+            panic!("test panic");
+        }
         let home = Store::home();
         let mut raw = Vec::new();
         let read = std::io::stdin().take(MAX_STDIN).read_to_end(&mut raw);
@@ -112,6 +116,9 @@ pub fn run_stop() {
             fail(&home, &id, kind);
         }
     });
+    if caught.is_err() {
+        fail(&Store::home(), "unknown", "hook_panic");
+    }
 }
 
 fn stop_inner(
@@ -283,4 +290,23 @@ pub fn install(write: bool) -> Result<String> {
     }
     tmp.persist(&path).map_err(|e| e.error)?;
     Ok(format!("installed Stop hook in {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn shell_quote_handles_apostrophe() {
+        assert_eq!(
+            shell_quote("/Users/o'neil/bin/carryover"),
+            "'/Users/o'\\''neil/bin/carryover'"
+        );
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf %s {}", shell_quote("/a b/o'neil")))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "/a b/o'neil");
+    }
 }

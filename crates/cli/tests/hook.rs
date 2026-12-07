@@ -482,3 +482,16 @@ fn hook_logs_invalid_config() {
     stop(&e, &input.to_string());
     assert!(log(&e).contains("facts_config_invalid"), "{}", log(&e));
 }
+
+#[test]
+fn hook_panic_exits_zero() {
+    let e = env();
+    let mut c = Command::cargo_bin("carryover").unwrap();
+    c.env("CARRYOVER_HOME", &e.home)
+        .env("CARRYOVER_CLAUDE_ROOT", &e.root)
+        .env("CARRYOVER_TEST_PANIC", "1")
+        .args(["hook", "stop"])
+        .write_stdin("{}");
+    c.assert().success().stderr("");
+    assert!(log(&e).contains("hook_panic"), "{}", log(&e));
+}

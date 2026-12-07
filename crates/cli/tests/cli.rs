@@ -248,6 +248,9 @@ fn log_event_writes_json_line() {
 
 #[test]
 fn unreadable_source_file_is_skipped_not_fatal() {
+    if !carryover_format::testutil::perms_enforced() {
+        return; // root ignores 0o000
+    }
     use std::os::unix::fs::PermissionsExt;
     let e = env();
     let bad = e.root.join(format!("-Users-test-proj/{B}.jsonl"));
@@ -290,6 +293,9 @@ fn missing_root_is_an_error_and_status_recovers() {
 
 #[test]
 fn unreadable_file_is_not_marked_missing() {
+    if !carryover_format::testutil::perms_enforced() {
+        return; // root ignores 0o000
+    }
     use std::os::unix::fs::PermissionsExt;
     let e = env();
     cmd(&e, &["pull", "--all"]).assert().success();

@@ -138,9 +138,21 @@ impl SourceAdapter for ClaudeCode {
     }
 
     fn read(&self, s: &SourceSession) -> Result<RawSession, AdapterError> {
-        let mut r = BufReader::new(File::open(&s.path).map_err(io_err(&s.path))?);
+        let r = BufReader::new(File::open(&s.path).map_err(io_err(&s.path))?);
+        parse_lines(r, &s.source_id).map_err(io_err(&s.path))
+    }
+}
+
+/// Parse transcript bytes in memory. For the fuzz targets.
+#[doc(hidden)]
+pub fn parse_transcript_bytes(bytes: &[u8]) -> RawSession {
+    parse_lines(bytes, "fuzz").expect("reading from memory cannot fail")
+}
+
+fn parse_lines<R: BufRead>(mut r: R, source_id: &str) -> std::io::Result<RawSession> {
+    {
         let mut raw = RawSession {
-            source_id: s.source_id.clone(),
+            source_id: source_id.to_string(),
             records: Vec::new(),
             parents: HashMap::new(),
             title: None,
@@ -153,7 +165,7 @@ impl SourceAdapter for ClaudeCode {
         let mut bytes = Vec::new();
         loop {
             bytes.clear();
-            if r.read_until(b'\n', &mut bytes).map_err(io_err(&s.path))? == 0 {
+            if r.read_until(b'\n', &mut bytes)? == 0 {
                 break;
             }
             let line = String::from_utf8_lossy(&bytes);

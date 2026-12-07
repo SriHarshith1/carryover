@@ -3,7 +3,7 @@
 
 mod claude_code;
 
-pub use claude_code::{ClaudeCode, source_session};
+pub use claude_code::{ClaudeCode, parse_transcript_bytes, source_session};
 
 use jiff::Timestamp;
 use std::collections::HashMap;

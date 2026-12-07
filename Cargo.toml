@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["fuzz"]
 members = ["crates/format", "crates/adapters", "crates/clean", "crates/store", "crates/gate", "crates/mcp", "crates/ui", "crates/cli", "crates/facts"]
 
 [workspace.package]

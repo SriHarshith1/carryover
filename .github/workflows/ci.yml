@@ -26,3 +26,32 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo deny check
       - run: cargo audit
+
+  # The whole suite with no network: any test that reaches out fails.
+  no-network:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked --no-run
+      - name: test in a network namespace
+        run: |
+          sudo unshare -n -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" \
+            "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
+            cargo test --workspace --locked --offline
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: 30 s per target
+        working-directory: fuzz
+        run: |
+          for t in transcript_line redact http_response mcp_line; do
+            cargo +nightly fuzz run "$t" -- -max_total_time=30
+          done

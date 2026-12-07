@@ -1,0 +1,42 @@
+[package]
+name = "carryover-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+carryover-adapters = { path = "../crates/adapters" }
+carryover-clean = { path = "../crates/clean" }
+carryover-facts = { path = "../crates/facts" }
+carryover-gate = { path = "../crates/gate" }
+carryover-mcp = { path = "../crates/mcp" }
+carryover-store = { path = "../crates/store" }
+tempfile = "3"
+
+[[bin]]
+name = "transcript_line"
+path = "fuzz_targets/transcript_line.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "redact"
+path = "fuzz_targets/redact.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "http_response"
+path = "fuzz_targets/http_response.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mcp_line"
+path = "fuzz_targets/mcp_line.rs"
+test = false
+doc = false

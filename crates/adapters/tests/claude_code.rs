@@ -236,6 +236,9 @@ fn tool_result_array_content_joins_text() {
 
 #[test]
 fn unreadable_file_is_skipped_in_discovery() {
+    if !carryover_format::testutil::perms_enforced() {
+        return; // root ignores 0o000
+    }
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("-Users-test-proj");
@@ -262,6 +265,9 @@ fn unreadable_file_is_skipped_in_discovery() {
 
 #[test]
 fn unreadable_project_folder_is_skipped_not_fatal() {
+    if !carryover_format::testutil::perms_enforced() {
+        return; // root ignores 0o000
+    }
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let good = tmp.path().join("-Users-test-proj");

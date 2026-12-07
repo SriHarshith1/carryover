@@ -58,6 +58,8 @@ fn real_claude_code_sessions_parse() {
         no_title,
         empty_main
     );
+    // Stricter than the clean step: a session is Partial when over 5 % of its
+    // lines fail (see carryover-clean). On the author's data none are.
     assert_eq!(partial, 0, "{partial} sessions partial");
     assert_eq!(
         empty_main, 0,

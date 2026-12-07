@@ -16,6 +16,8 @@ multiple-versions = "warn"
 deny = [
     { crate = "reqwest" },
     { crate = "hyper", wrappers = ["axum", "hyper-util"] },
+    # hyper-util carries hyper's client too: only axum may pull it in.
+    { crate = "hyper-util", wrappers = ["axum"] },
     { crate = "ureq" },
     { crate = "isahc" },
     { crate = "curl" },
